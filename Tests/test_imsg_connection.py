@@ -69,6 +69,45 @@ class ImsgConnectionTests(unittest.TestCase):
             self.assertIn("--question=a b", capture.call_args.args[0])
             self.assertIn("--option=-a", capture.call_args.args[0])
 
+    def test_files_must_be_inside_the_chosen_folder(self):
+        ops = imsg.imsg_operations
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "outbox"
+            folder.mkdir()
+            inside = folder / "photo.jpg"
+            inside.write_bytes(b"x")
+            secret = Path(tmp) / "id_ed25519"
+            secret.write_bytes(b"key")
+            (folder / "link").symlink_to(secret)
+            (folder / "loop").symlink_to(folder / "loop")
+            resolved = str(inside.resolve())
+            for mode in ("local", "imsg-vm"):
+                self.assertEqual(ops.confine_files({"file": str(inside)}, mode, str(folder))["file"], resolved)
+                for path in [str(secret), str(folder / "link"), str(folder / ".." / "id_ed25519"),
+                             "outbox/photo.jpg", str(folder), str(folder / "missing"), str(folder / "loop")]:
+                    with self.assertRaises((ValueError, OSError), msg=path):
+                        ops.confine_files({"file": path}, mode, str(folder))
+                with self.assertRaisesRegex(ValueError, "Choose a folder"):
+                    ops.confine_files({"photo": str(inside)}, mode, None)
+            # Over SSH the path names a file on the remote Mac.
+            self.assertEqual(ops.confine_files({"file": "/remote/a"}, "ssh", None), {"file": "/remote/a"})
+            self.assertEqual(ops.confine_files({"text": "hi"}, "local", None), {"text": "hi"})
+
+            catalog = json.loads((script.parents[2] / "App/Services/imsg-tools.json").read_text())
+            capture = mock.Mock(return_value=b'{"ok":true}')
+            with mock.patch.object(ops, "catalog", return_value=catalog):
+                for name, params in [("send_attachment", {"chat": "c", "file": str(secret)}),
+                                     ("send_attachment", {"native_params": {"chat": "c"}}),
+                                     ("send_tracked", {"native_params": {"to": "a", "file": str(secret)}}),
+                                     ("send_tracked", {"native_params": {"to": "a", "x": [{"path": "/a"}]}})]:
+                    with self.assertRaises((ValueError, OSError), msg=name):
+                        ops.execute(name, params, "local", "/test", lambda *_: ["/test/imsg", "rpc"],
+                                    mock.Mock(), capture, str(folder))
+                capture.assert_not_called()
+                ops.execute("send_attachment", {"chat": "c", "file": str(inside)}, "local", "/test",
+                            lambda *_: ["/test/imsg", "rpc"], None, capture, str(folder))
+                self.assertIn("--file=" + resolved, capture.call_args.args[0])
+
     def test_attachment_export_checks_directory_and_symlinks(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

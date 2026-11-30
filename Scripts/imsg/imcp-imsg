@@ -140,10 +140,13 @@ def main():
         if len(line) > MAX_REQUEST:
             raise ValueError("Request exceeds 64 KiB")
         raw = json.loads(line)
+        folder = raw.get("files_folder")
         if raw["method"].startswith("catalog."):
-            reply = imsg_operations.execute(raw["method"][8:], raw["params"], mode, host, command, exchange, capture)
+            reply = imsg_operations.execute(raw["method"][8:], raw["params"], mode, host, command, exchange, capture,
+                                            folder)
         else:
             request = validate(raw)
+            request["params"] = imsg_operations.confine_files(request["params"], mode, folder)
             reply = exchange(command(mode, host, request["method"]), request)
     except (TimeoutError, subprocess.TimeoutExpired):
         reply = {"error": {"message": "imsg timed out. For a send, check history before retrying."}}

@@ -18,6 +18,9 @@ struct ImsgConnection {
     static let modeKey = "imsgConnectionMode"
     static let hostKey = "imsgSSHHost"
     static let localPathKey = "imsgLocalPath"
+    /// The only folder whose files imsg and imsg-vm may read for a send.
+    /// The bridge script enforces it, since it runs outside the App Sandbox.
+    static let filesFolderKey = "imsgFilesFolder"
     let mode: Mode
     let target: String
 
@@ -40,7 +43,10 @@ struct ImsgConnection {
     }
 
     func call(_ method: String, _ params: [String: Value]) async throws -> Value {
-        let request = Value.object(["method": .string(method), "params": .object(params)])
-        return try await LocalScript.call("imcp-imsg", arguments: [mode.rawValue, target], request: request)
+        var request: [String: Value] = ["method": .string(method), "params": .object(params)]
+        if let folder = UserDefaults.standard.string(forKey: Self.filesFolderKey), !folder.isEmpty {
+            request["files_folder"] = .string(folder)
+        }
+        return try await LocalScript.call("imcp-imsg", arguments: [mode.rawValue, target], request: .object(request))
     }
 }

@@ -981,9 +981,11 @@ final class CalendarService: Service {
             // unsaved mutations in its shared store, so an error thrown
             // halfway through would otherwise be committed by the next
             // successful save of anything.
+            // Times without an offset use the requested zone, else local time,
+            // as the schema says and as events_create and occurrence do.
             let zone = try Self.requestedTimeZone(arguments)
             var eventCalendar = Calendar.current
-            eventCalendar.timeZone = zone ?? event.timeZone ?? .current
+            eventCalendar.timeZone = zone ?? .current
             var newStartDate: Date? = nil
             switch arguments["start"] {
             case nil: break

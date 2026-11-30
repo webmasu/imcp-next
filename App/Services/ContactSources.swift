@@ -48,9 +48,13 @@ extension ContactsService {
         }
     }
 
+    static let deleteToolName = "contacts_delete"
+    /// Deleting syncs to iCloud and CardDAV, so it stays off until the user turns it on.
+    static let deleteEnabledKey = "contactsDeleteEnabled"
+
     var deleteCard: Tool {
         Tool(
-            name: "contacts_delete",
+            name: Self.deleteToolName,
             description:
                 "Delete one Apple contact card in the specified account container. Obtain both identifiers from contacts_source_cards.",
             inputSchema: .object(
@@ -60,6 +64,9 @@ extension ContactsService {
             ),
             annotations: .init(title: "Delete Contact Card", destructiveHint: true, openWorldHint: false)
         ) { args in
+            guard UserDefaults.standard.bool(forKey: Self.deleteEnabledKey) else {
+                throw ToolInputError("Turn on Delete Contact Card in Settings > Contacts.")
+            }
             let id = try args.requiredText("identifier")
             let container = try args.requiredText("containerIdentifier")
             return try await self.runContactStore {

@@ -37,8 +37,7 @@ extension ISO8601DateFormatter {
 
         var value = dateString.uppercased().replacingOccurrences(of: " ", with: "T")
         if value.count == 10 {
-            civil.timeZone = timeZone
-            return civil.date(from: day)
+            return localDate(wallClock: checked, timeZone: timeZone)
         }
         if let offset = value.dropFirst(10).firstIndex(where: { $0 == "+" || $0 == "-" }),
             value.distance(from: offset, to: value.endIndex) == 3
@@ -49,13 +48,26 @@ extension ISO8601DateFormatter {
         formatter.timeZone = timeZone
         let hasOffset = value.dropFirst(10).contains(where: { "+-Z".contains($0) })
         if !hasOffset {
-            civil.timeZone = timeZone
             civil.dateFormat = value.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSS" : "yyyy-MM-dd'T'HH:mm:ss"
-            return civil.date(from: value)
+            return civil.date(from: value).flatMap { localDate(wallClock: $0, timeZone: timeZone) }
         }
         formatter.formatOptions =
             value.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
         return formatter.date(from: value)
+    }
+
+    /// Reads a wall-clock time stored as GMT in `timeZone`.
+    /// A time skipped by a daylight saving change moves forward by the length of the gap,
+    /// so 02:30 on the spring change in Stockholm becomes 03:30.
+    /// A repeated time resolves to its first occurrence.
+    private static func localDate(wallClock: Date, timeZone: TimeZone) -> Date? {
+        var gmt = Calendar(identifier: .gregorian)
+        gmt.timeZone = .gmt
+        var local = gmt
+        local.timeZone = timeZone
+        let seconds = wallClock.timeIntervalSince1970
+        let parts = gmt.dateComponents([.year, .month, .day, .hour, .minute, .second], from: wallClock)
+        return local.date(from: parts)?.addingTimeInterval(seconds - seconds.rounded(.down))
     }
 
     /// Attempts to parse a date string using common ISO 8601 variants,

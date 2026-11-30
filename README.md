@@ -319,6 +319,9 @@ Filter the queue with `mail_scheduled_list(status:)`. Cancel pending entries by
 `id`, `ids`, or explicit `status: "pending"` with `mail_scheduled_cancel`.
 Use `mail_scheduled_delete` with an ID, IDs or a finished status to clear history. An accepted entry means Mail
 accepted the send request. If the result is unconfirmed, check Mail before resending.
+A failed entry was never handed to Mail, for example because the sender matched no enabled account
+or Automation access was missing. `mail_scheduled_list` returns its message so it can be scheduled again.
+`mail_schedule` checks the sender when the message is queued.
 
 Mail store access uses [Envelope](https://github.com/mattt/Envelope),
 which reads the local index and message files
@@ -691,6 +694,8 @@ Use `messages_capabilities` to check the connected imsg version and its currentl
 The **Allow Advanced Sends and Changes in Messages** setting enables the additional mutating tools. Individual tools can then be turned off. A lost connection can follow a committed change. Read back the message or chat before retrying.
 
 To retrieve an image or document, call `messages_history` with `attachments: true`, then pass its `original_path` to `messages_attachment`. The tool copies a downloaded regular file up to 64 MiB into a private temporary folder on the host and returns its path. Remote export requires /usr/bin/python3 on the Messages Mac. Sending with imsg-vm accepts a host path through the wrapper's shared-folder staging. Plain SSH sends use paths on the remote Mac.
+
+With imsg and imsg-vm, a tool can send a file only from the folder chosen under **Choose folder for files to send** in **Settings > Messages**. This applies to `file`, `photo`, `parts_file` and `format_file`. The host helper resolves symbolic links before it checks the path. Without a folder, sends that name a file fail. Over SSH, the paths name files on the remote Mac and the folder does not apply. `native_params` cannot carry file paths with imsg or imsg-vm.
 
 ### BusyCal
 

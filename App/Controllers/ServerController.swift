@@ -424,12 +424,15 @@ final class ServerController: ObservableObject {
 
     @AppStorage(BusyContactsService.updateEnabledKey) private var busyContactsUpdateEnabled = false
 
+    @AppStorage(ContactsService.deleteEnabledKey) private var contactsDeleteEnabled = false
+
     var disabledTools: Set<String> {
         get {
             var tools = (try? JSONDecoder().decode(Set<String>.self, from: disabledToolsData)) ?? []
             if !imsgSendEnabled { tools.insert("messages_send") }
             if !busyContactsCreateEnabled { tools.insert(BusyContactsService.createToolName) }
             if !busyContactsUpdateEnabled { tools.insert(BusyContactsService.updateToolName) }
+            if !contactsDeleteEnabled { tools.insert(ContactsService.deleteToolName) }
             return tools
         }
         set {
@@ -437,6 +440,7 @@ final class ServerController: ObservableObject {
             imsgSendEnabled = !newValue.contains("messages_send")
             busyContactsCreateEnabled = !newValue.contains(BusyContactsService.createToolName)
             busyContactsUpdateEnabled = !newValue.contains(BusyContactsService.updateToolName)
+            contactsDeleteEnabled = !newValue.contains(ContactsService.deleteToolName)
             disabledToolsData = (try? JSONEncoder().encode(newValue)) ?? Data()
             disabledToolsGeneration += 1
             let generation = disabledToolsGeneration

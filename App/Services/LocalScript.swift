@@ -45,10 +45,10 @@ enum LocalScript {
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         // Drain while the script runs. A single history response can exceed a pipe buffer.
-        let reader = Task.detached { try output.fileHandleForReading.readToEnd() ?? Data() }
-        let writer = Task.detached {
+        let reader = Task { try await readToEnd(output.fileHandleForReading) }
+        let writer = Task {
             defer { try? input.fileHandleForWriting.close() }
-            try input.fileHandleForWriting.write(contentsOf: data)
+            try await write(data, to: input.fileHandleForWriting)
         }
         do {
             try await task.execute(withArguments: arguments)
@@ -61,5 +61,60 @@ enum LocalScript {
         try? output.fileHandleForWriting.close()
         try await writer.value
         return try await reader.value
+    }
+
+    /// The queue for pipe I/O. Waiting for a slow script holds no thread,
+    /// so many parallel calls cannot exhaust Swift's cooperative thread pool.
+    private static let ioQueue = DispatchQueue(label: "io.webmasu.iMCP.LocalScript")
+
+    /// State that the channel's handlers share. They all run on `ioQueue`.
+    private final class Transfer: @unchecked Sendable {
+        var data = Data()
+        var error: Int32 = 0
+
+        func finish<T>(_ continuation: CheckedContinuation<T, Error>, returning value: @autoclosure () -> T) {
+            if error == 0 {
+                continuation.resume(returning: value())
+            } else {
+                continuation.resume(throwing: POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO))
+            }
+        }
+    }
+
+    /// Reads until end of file. The handle stays open until the caller closes it.
+    static func readToEnd(_ handle: FileHandle) async throws -> Data {
+        let transfer = Transfer()
+        return try await withCheckedThrowingContinuation { continuation in
+            // The cleanup handler runs once the channel has stopped using the descriptor.
+            let channel = DispatchIO(type: .stream, fileDescriptor: handle.fileDescriptor, queue: ioQueue) { error in
+                if transfer.error == 0 { transfer.error = error }
+                transfer.finish(continuation, returning: transfer.data)
+            }
+            channel.read(offset: 0, length: Int.max, queue: ioQueue) { done, chunk, error in
+                if let chunk { transfer.data.append(contentsOf: chunk) }
+                if done {
+                    transfer.error = error
+                    channel.close()
+                }
+            }
+        }
+    }
+
+    /// Writes all of `data`. The handle stays open until the caller closes it.
+    static func write(_ data: Data, to handle: FileHandle) async throws {
+        let transfer = Transfer()
+        let payload = data.withUnsafeBytes { DispatchData(bytes: $0) }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let channel = DispatchIO(type: .stream, fileDescriptor: handle.fileDescriptor, queue: ioQueue) { error in
+                if transfer.error == 0 { transfer.error = error }
+                transfer.finish(continuation, returning: ())
+            }
+            channel.write(offset: 0, data: payload, queue: ioQueue) { done, _, error in
+                if done {
+                    transfer.error = error
+                    channel.close()
+                }
+            }
+        }
     }
 }

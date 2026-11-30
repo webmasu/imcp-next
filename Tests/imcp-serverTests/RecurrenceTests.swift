@@ -59,6 +59,23 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertEqual(parse("2026-03-10T09:00:00+01:00"), "2026-03-10T08:00:00Z")
     }
 
+    func testLocalTimesInDaylightSavingGapsMoveForward() throws {
+        func parse(_ text: String, _ zone: String) throws -> String? {
+            let zone = try XCTUnwrap(TimeZone(identifier: zone))
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return ISO8601DateFormatter.lenientDate(fromISO8601String: text, timeZone: zone).map(formatter.string)
+        }
+        // 02:30 does not exist on the spring change in Stockholm.
+        XCTAssertEqual(try parse("2026-03-29T02:30:00", "Europe/Stockholm"), "2026-03-29T01:30:00.000Z")
+        XCTAssertEqual(try parse("2026-03-29T02:30:00.250", "Europe/Stockholm"), "2026-03-29T01:30:00.250Z")
+        // The repeated autumn hour resolves to its first occurrence.
+        XCTAssertEqual(try parse("2026-10-25T02:30:00", "Europe/Stockholm"), "2026-10-25T00:30:00.000Z")
+        // Midnight does not exist on the spring change in Santiago, so the day starts at 01:00.
+        XCTAssertEqual(try parse("2026-09-06", "America/Santiago"), "2026-09-06T04:00:00.000Z")
+        XCTAssertNil(try parse("2026-02-29T02:30:00", "Europe/Stockholm"))
+    }
+
     func testCoordinatesAcceptIntegersAndRejectInvalidLatitudes() throws {
         let data = Data(#"{"latitude":59,"longitude":18}"#.utf8)
         let args = try JSONDecoder().decode([String: Value].self, from: data)

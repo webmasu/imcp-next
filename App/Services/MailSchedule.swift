@@ -4,6 +4,10 @@ import SQLite3
 
 /// Each transition commits before the corresponding Mail event. A terminated sender
 /// leaves an indeterminate record that a second process cannot claim again.
+///
+/// Statuses: `pending` waits for its time, `unconfirmed` was handed to Mail without
+/// confirmation, `accepted` was confirmed by Mail, `failed` was never handed to Mail
+/// and keeps its message, and `cancelled` was withdrawn before delivery.
 actor MailSchedule {
     static let shared = MailSchedule()
     private let directory: URL
@@ -31,19 +35,27 @@ actor MailSchedule {
         return id
     }
 
-    static let statuses = ["pending", "cancelled", "accepted", "unconfirmed"]
+    static let statuses = ["pending", "cancelled", "accepted", "unconfirmed", "failed"]
+    static let finishedStatuses = ["cancelled", "accepted", "unconfirmed", "failed"]
 
-    func list(status: String? = nil) throws -> [[String: String]] {
+    /// Failed entries include their message so a client can fix the cause and schedule it again.
+    func list(status: String? = nil) throws -> [[String: Value]] {
         if let status, !Self.statuses.contains(status) { throw ToolInputError("Unknown schedule status.") }
         let filter = status == nil ? "" : " WHERE status=?"
         return try query(
-            "SELECT id, due, status, subject, detail FROM schedule" + filter + " ORDER BY due, id",
+            "SELECT id, due, status, subject, detail, CASE WHEN status='failed' THEN payload END FROM schedule"
+                + filter + " ORDER BY due, id",
             status.map { [$0] } ?? []
         ).map { row in
-            [
-                "id": row[0], "scheduledTime": Date(timeIntervalSince1970: Double(row[1]) ?? 0).formatted(.iso8601),
-                "status": row[2], "subject": row[3], "detail": row[4],
+            var entry: [String: Value] = [
+                "id": .string(row[0]),
+                "scheduledTime": .string(Date(timeIntervalSince1970: Double(row[1]) ?? 0).formatted(.iso8601)),
+                "status": .string(row[2]), "subject": .string(row[3]), "detail": .string(row[4]),
             ]
+            if !row[5].isEmpty, let message = try? JSONDecoder().decode(Value.self, from: Data(row[5].utf8)) {
+                entry["message"] = message
+            }
+            return entry
         }
     }
 
@@ -57,7 +69,7 @@ actor MailSchedule {
         let parameters: [String]
         if let status = try args.optionalText("status") {
             guard args["id"] == nil, args["ids"] == nil,
-                (delete ? ["cancelled", "accepted", "unconfirmed"].contains(status) : status == "pending")
+                (delete ? Self.finishedStatuses.contains(status) : status == "pending")
             else { throw ToolInputError("Choose one eligible status or explicit ids.") }
             filter = "status=?"
             parameters = [status]
@@ -67,7 +79,7 @@ actor MailSchedule {
         }
         let operation =
             delete
-            ? "DELETE FROM schedule WHERE status!='pending' AND payload IS NULL"
+            ? "DELETE FROM schedule WHERE status!='pending' AND (status='failed' OR payload IS NULL)"
             : "UPDATE schedule SET status='cancelled', payload=NULL WHERE status='pending'"
         let rows = try query(operation + " AND " + filter + " RETURNING id", parameters)
         if args["id"] != nil, rows.isEmpty { throw ToolInputError("No eligible scheduled message with this id.") }
@@ -89,6 +101,9 @@ actor MailSchedule {
             timer.cancel()
             NotificationCenter.default.removeObserver(observer)
         }
+        do { try releaseInterruptedDeliveries() } catch {
+            log.error("Interrupted scheduled mail could not be released: \(error.localizedDescription)")
+        }
         signal.yield(())
         for await _ in changes.stream {
             timer.schedule(wallDeadline: .distantFuture)
@@ -109,6 +124,20 @@ actor MailSchedule {
                 timer.schedule(wallDeadline: .now() + .seconds(15))
             }
         }
+    }
+
+    /// A delivery still holds its message only while its sender runs.
+    /// At launch, any such record belongs to a sender that was terminated,
+    /// so its message is dropped and the record becomes finished history.
+    /// A sender in another process still records its own outcome by id.
+    func releaseInterruptedDeliveries() throws {
+        _ = try query(
+            """
+            UPDATE schedule SET payload=NULL,
+                detail='Delivery was interrupted. Check Mail before resending.'
+            WHERE status='unconfirmed' AND payload IS NOT NULL
+            """
+        )
     }
 
     private static func deliveryEnabled() -> Bool {
@@ -139,8 +168,20 @@ actor MailSchedule {
         do {
             let mail = try JSONDecoder().decode(OutgoingMail.self, from: Data(row[1].utf8))
             try await send(mail)
+        } catch is CancellationError {
+            // Nothing reached Mail, so the message stays due for the next run.
+            _ = try query("UPDATE schedule SET status='pending', payload=?, detail='' WHERE id=?", [row[1], id])
+            throw CancellationError()
         } catch {
-            _ = try query("UPDATE schedule SET payload=NULL, detail=? WHERE id=?", [String(describing: error), id])
+            let reason = String(describing: error)
+            if OutgoingMail.wasNotSent(error) {
+                _ = try query(
+                    "UPDATE schedule SET status='failed', payload=?, detail=? WHERE id=?",
+                    [row[1], "Not sent: \(reason)", id]
+                )
+            } else {
+                _ = try query("UPDATE schedule SET payload=NULL, detail=? WHERE id=?", [reason, id])
+            }
             return true
         }
         _ = try query("UPDATE schedule SET status='accepted', payload=NULL, detail='' WHERE id=?", [id])
@@ -201,7 +242,10 @@ extension MailService {
             else {
                 throw ToolInputError("Use an ISO 8601 timestamp with an explicit offset.")
             }
-            let id = try await MailSchedule.shared.enqueue(OutgoingMail(args), at: date)
+            let mail = try OutgoingMail(args)
+            // Reject an unknown sender now instead of at delivery.
+            try await mail.verifySender()
+            let id = try await MailSchedule.shared.enqueue(mail, at: date)
             return ["id": id, "status": "pending"]
         }
     }
@@ -209,7 +253,8 @@ extension MailService {
     var listScheduledMail: Tool {
         Tool(
             name: "mail_scheduled_list",
-            description: "List pending, cancelled, accepted and unconfirmed scheduled messages.",
+            description:
+                "List pending, cancelled, accepted, unconfirmed and failed scheduled messages. Failed entries were never handed to Mail and include their message.",
             inputSchema: .object(
                 properties: ["status": .string(enum: MailSchedule.statuses.map { .string($0) })],
                 additionalProperties: false
@@ -229,7 +274,7 @@ extension MailService {
     }
 
     private func scheduledChange(delete: Bool) -> Tool {
-        let statuses = delete ? ["cancelled", "accepted", "unconfirmed"] : ["pending"]
+        let statuses = delete ? MailSchedule.finishedStatuses : ["pending"]
         return Tool(
             name: delete ? "mail_scheduled_delete" : "mail_scheduled_cancel",
             description: delete

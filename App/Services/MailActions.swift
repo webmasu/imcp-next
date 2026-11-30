@@ -69,7 +69,8 @@ extension MailService {
                             check for new mail
                         else
                             set targetAccount to account id accountID
-                            if account type of targetAccount is imap account then synchronize with targetAccount
+                            -- account type is an enumeration; iCloud accounts are IMAP accounts too.
+                            if account type of targetAccount is in {imap, iCloud} then synchronize with targetAccount
                             check for new mail for targetAccount
                         end if
                     end tell

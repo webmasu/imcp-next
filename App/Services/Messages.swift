@@ -64,7 +64,8 @@ final class MessageService: Service {
                     "chat_id": chatID,
                     "text": .string(description: "Message body"),
                     "file": .string(
-                        description: "File on this Mac for imsg and imsg-vm, or on the remote Mac for SSH."
+                        description:
+                            "Absolute path. For imsg and imsg-vm, a file inside the folder chosen in Settings > Messages. For SSH, a file on the remote Mac."
                     ),
                     "chat_identifier": .string(), "chat_guid": .string(), "region": .string(),
                     "allow_sms_fallback": .boolean(),

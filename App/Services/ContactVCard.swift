@@ -34,6 +34,18 @@ enum ContactVCard {
         return String(header.split(separator: ".").last ?? header).uppercased()
     }
 
+    /// Whether a PHOTO property links to an image instead of embedding it,
+    /// as in `PHOTO;VALUE=uri:https://…` (vCard 3) or `PHOTO:https://…` (vCard 4).
+    /// iMCP never fetches a linked photo, so the card is read without it.
+    static func isLinkedPhoto(_ line: String) -> Bool {
+        guard name(line) == "PHOTO", let split = line.firstIndex(of: ":") else { return false }
+        let parameters = line[..<split].uppercased()
+        let value = line[line.index(after: split)...]
+        if parameters.contains("VALUE=URI") || parameters.contains("VALUE=URL") { return true }
+        // Base64 has no colon, so any other scheme is a link.
+        return value.prefix(5).lowercased() != "data:" && value.contains(":")
+    }
+
     static func parse(_ input: Value?) throws -> CNMutableContact {
         guard case let .string(text) = input, text.utf8.count <= 9 * 1024 * 1024 else {
             throw LocalScriptError(message: "Provide one UTF-8 vCard of at most 9 MiB.")
@@ -42,7 +54,7 @@ enum ContactVCard {
         guard properties.first?.uppercased() == "BEGIN:VCARD", properties.last?.uppercased() == "END:VCARD",
             properties.filter({ name($0) == "BEGIN" || name($0) == "END" }).count == 2
         else { throw LocalScriptError(message: "Provide exactly one vCard.") }
-        let photos = properties.filter { name($0) == "PHOTO" }
+        let photos = properties.filter { name($0) == "PHOTO" && !isLinkedPhoto($0) }
         guard photos.count <= 1 else { throw LocalScriptError(message: "Provide a single embedded photo.") }
         var photo: Data?
         if let line = photos.first, let split = line.firstIndex(of: ":") {
@@ -69,7 +81,8 @@ enum ContactVCard {
         _ = try parse(value)
         guard let text = value?.stringValue else { throw LocalScriptError(message: "Provide one vCard.") }
         // The create tool must import a new identity even when its input came from a card export.
-        let properties = lines(text).filter { !["UID", "REV", "X-ABUID"].contains(name($0)) }
+        // A linked photo is dropped so that the importing app does not fetch it either.
+        let properties = lines(text).filter { !["UID", "REV", "X-ABUID"].contains(name($0)) && !isLinkedPhoto($0) }
         return Data((properties.map(folded).joined(separator: "\r\n") + "\r\n").utf8)
     }
 

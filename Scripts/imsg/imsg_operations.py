@@ -5,6 +5,46 @@ import shlex
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+# Fields that name a file for imsg to read.
+FILE_FIELDS = ("file", "photo", "parts_file", "format_file")
+# Keys that native parameters could use for a file.
+NATIVE_FILE_KEYS = {"file", "files", "file_path", "path", "paths", "photo", "parts_file", "format_file"}
+
+
+def confine_files(params, mode, folder):
+    """Resolve each file field and require it inside the folder chosen in Settings > Messages.
+
+    imsg and imsg-vm read the file on this Mac. Over SSH the path names a file on the
+    remote Mac, which this Mac cannot check. A path resolves once, so a file swapped for
+    a link after the check still needs write access to the chosen folder.
+    """
+    paths = {key: params[key] for key in FILE_FIELDS if key in params}
+    if mode == "ssh" or not paths:
+        return params
+    if not isinstance(folder, str) or not folder:
+        raise ValueError("Choose a folder for files to send in Settings > Messages")
+    root = Path(folder).resolve(strict=True)
+    confined = dict(params)
+    for key, value in paths.items():
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"{key} must be an absolute path")
+        try:
+            real = path.resolve(strict=True)
+        except RuntimeError:  # Python 3.9 reports a symlink loop this way.
+            raise ValueError(f"{key} is a symbolic link loop") from None
+        if root not in real.parents or not real.is_file():
+            raise ValueError(f"{key} must be a file inside the folder chosen in Settings > Messages")
+        confined[key] = str(real)
+    return confined
+
+
+def names_file(value):
+    if isinstance(value, dict):
+        return any(key in NATIVE_FILE_KEYS or names_file(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(names_file(item) for item in value)
+    return False
 
 
 def catalog():
@@ -76,7 +116,7 @@ def attachment(mode, target, path, command, capture):
     return {"result": {"path": str(output), "bytes": len(data)}}
 
 
-def execute(name, params, mode, target, command, exchange, capture):
+def execute(name, params, mode, target, command, exchange, capture, folder=None):
     definitions = catalog()
     spec = definitions["tools"].get(name)
     if spec is None:
@@ -91,9 +131,12 @@ def execute(name, params, mode, target, command, exchange, capture):
     if native is not None:
         if not spec.get("rpc") or not isinstance(native, dict) or params:
             raise ValueError("Use native_params alone, with optional seconds for subscriptions")
+        if mode != "ssh" and (set(spec["fields"]) & set(FILE_FIELDS) or names_file(native)):
+            raise ValueError("Pass files through the typed fields, which the Messages folder setting limits")
         params, route = native, "rpc:" + spec["rpc"]
     else:
         validate(spec, params, definitions["fields"])
+        params = confine_files(params, mode, folder)
     if route == "attachment":
         return attachment(mode, target, params["path"], command, capture)
     # The wrapper authorizes each read again. Write commands use its standard imsg entry point.

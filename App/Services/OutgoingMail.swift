@@ -41,11 +41,52 @@ struct OutgoingMail: Codable, Sendable {
         bcc = try addresses("bcc")
         guard !to.isEmpty else { throw ToolInputError("Supply at least one To recipient.") }
         subject = try args.requiredText("subject")
-        guard subject.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw ToolInputError("Invalid subject.")
+        guard subject.rangeOfCharacter(from: Self.forbiddenSubjectCharacters) == nil else {
+            throw ToolInputError("The subject must be a single line without control characters.")
         }
         guard let text = try args.optionalText("body") else { throw ToolInputError("Supply a message body.") }
         body = text
+    }
+
+    /// C0 and C1 controls and Unicode line breaks, which could split a header line.
+    /// Format characters such as ZWJ in emoji sequences and soft hyphens stay allowed.
+    static let forbiddenSubjectCharacters = CharacterSet(charactersIn: "\u{0}" ... "\u{1F}")
+        .union(CharacterSet(charactersIn: "\u{7F}" ... "\u{9F}"))
+        .union(CharacterSet(charactersIn: "\u{2028}\u{2029}"))
+
+    /// The AppleScript error number raised when `from` matches no single enabled account.
+    static let senderMismatch = 1201
+
+    /// Whether an error from ``send()`` proves that Mail was never asked to send.
+    ///
+    /// A cancelled script sends no Apple event, and macOS refuses every Apple event
+    /// when Automation access is missing (-1743) or would need consent (-1744).
+    /// The sender check runs before the message is created.
+    /// Any other error may come after Mail accepted the message.
+    static func wasNotSent(_ error: Error) -> Bool {
+        if error is CancellationError || error is DecodingError { return true }
+        guard let number = (error as? NSAppleScript.ExecutionError)?.number else { return false }
+        return [senderMismatch, -1743, -1744].contains(number)
+    }
+
+    /// Checks `from` against Mail's enabled accounts without creating a message.
+    func verifySender() async throws {
+        guard let from else { return }
+        let result = try await NSAppleScript.execute(
+            """
+            on performtask(fromAddr)
+                tell application id "com.apple.mail"
+                    set matchesCount to 0
+                    repeat with acct in accounts
+                        if enabled of acct and (email addresses of acct contains fromAddr) then set matchesCount to matchesCount + 1
+                    end repeat
+                    return matchesCount is 1
+                end tell
+            end performtask
+            """,
+            arguments: [from]
+        )
+        guard result.booleanValue else { throw ToolInputError("Sender must match one enabled Mail account.") }
     }
 
     func send() async throws {
@@ -58,7 +99,7 @@ struct OutgoingMail: Codable, Sendable {
                         repeat with acct in accounts
                             if enabled of acct and (email addresses of acct contains fromAddr) then set matchesCount to matchesCount + 1
                         end repeat
-                        if matchesCount is not 1 then error "Sender must match one enabled Mail account."
+                        if matchesCount is not 1 then error "Sender must match one enabled Mail account." number \(Self.senderMismatch)
                     end if
                     set draftMessage to make new outgoing message with properties {subject:newSubject, content:newBody, visible:false}
                     tell draftMessage

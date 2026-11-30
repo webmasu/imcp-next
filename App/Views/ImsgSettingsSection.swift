@@ -4,6 +4,7 @@ struct ImsgSettingsSection: View {
     @AppStorage(ImsgConnection.modeKey) private var mode = ImsgConnection.Mode.vm
     @AppStorage(ImsgConnection.hostKey) private var host = ""
     @AppStorage(ImsgConnection.localPathKey) private var localPath = ""
+    @AppStorage(ImsgConnection.filesFolderKey) private var filesFolder = ""
     @State private var testing = false
     @State private var result: String?
 
@@ -35,10 +36,28 @@ struct ImsgSettingsSection: View {
                 }
             }
             if let result { Text(result).textSelection(.enabled) }
+            filesFolderRow
         }
         .disabled(testing)
         .onChange(of: mode) { result = nil }
         .onChange(of: localPath) { result = nil }
         .onChange(of: host) { result = nil }
+    }
+
+    @ViewBuilder private var filesFolderRow: some View {
+        if !filesFolder.isEmpty { Text(filesFolder).textSelection(.enabled) }
+        Button("Choose folder for files to send…") {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            filesFolder = url.resolvingSymlinksInPath().path
+        }
+        if !filesFolder.isEmpty { Button("Remove folder") { filesFolder = "" } }
+        Text(
+            "With imsg and imsg-vm, tools can send files only from this folder. Over SSH, paths name files on the remote Mac."
+        )
+        .font(.caption)
     }
 }
