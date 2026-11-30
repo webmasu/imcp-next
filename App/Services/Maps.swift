@@ -7,6 +7,7 @@ private let log = Logger.service("maps")
 
 private let defaultSearchRadius: CLLocationDistance = 5000  // Default 5km
 private let defaultSearchLimit: Int = 10
+private let defaultMapsSearchLimit: Int = 30
 private let defaultMapImageSize: CGSize = CGSize(width: 1024, height: 1024)
 
 final class MapsService: NSObject, Service {
@@ -36,7 +37,6 @@ final class MapsService: NSObject, Service {
                     "query": .string(
                         description: "Search text (place name, address, etc.)"
                     ),
-                    "limit": .integer(description: "Maximum results to return", minimum: 1),
                     "region": .object(
                         description: "Region to bias search results",
                         properties: [
@@ -49,6 +49,11 @@ final class MapsService: NSObject, Service {
                         ],
                         required: ["latitude", "longitude"],
                         additionalProperties: false
+                    ),
+                    "limit": .integer(
+                        description: "Maximum results to return",
+                        default: .int(defaultMapsSearchLimit),
+                        minimum: 1
                     ),
                 ],
                 required: ["query"],
@@ -68,13 +73,14 @@ final class MapsService: NSObject, Service {
                 )
             }
 
+            let limit = arguments["limit"]?.intValue ?? defaultMapsSearchLimit
+            guard limit > 0 else { throw ToolInputError("limit must be positive.") }
+
             // Set up search request
             let searchRequest = MKLocalSearch.Request()
             searchRequest.naturalLanguageQuery = query
 
             // Configure region if provided
-            let limit = arguments["limit"]?.intValue ?? Int.max
-            guard limit > 0 else { throw ToolInputError("limit must be positive.") }
             if let regionArg = arguments["region"]?.objectValue {
                 let center = try regionArg.location().coordinate
                 let radius = regionArg["radius"]?.numericValue ?? defaultSearchRadius

@@ -142,7 +142,9 @@ actor MailSchedule {
 
     private static func deliveryEnabled() -> Bool {
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: "isEnabled") as? Bool != false, defaults.bool(forKey: "mailEnabled") else {
+        guard defaults.object(forKey: "isEnabled") as? Bool != false, defaults.bool(forKey: "mailEnabled"),
+            MailService.shared.areWritesEnabled(defaults: defaults)
+        else {
             return false
         }
         guard let data = defaults.data(forKey: "disabledTools") else { return true }

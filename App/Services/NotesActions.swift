@@ -2,42 +2,6 @@ import Foundation
 import TopoText
 
 extension NotesService {
-    var createNote: Tool {
-        Tool(
-            name: "notes_create",
-            description:
-                "Create a note from HTML. The first line is the title. Defaults to the default account’s default folder.",
-            inputSchema: .object(
-                properties: ["html": .string(), "folder": .string(description: "Folder @id from notes_folders.")],
-                required: ["html"],
-                additionalProperties: false
-            ),
-            annotations: .init(title: "Create Note", destructiveHint: false, openWorldHint: false)
-        ) { args in
-            let html = try args.requiredText("html")
-            let folder = try args.optionalText("folder")
-            let folderID: String
-            if let folder { folderID = try await self.nativeID(folder, entity: "ICFolder") } else { folderID = "" }
-            let id = try await NSAppleScript.execute(
-                """
-                on performtask(folderID, newBody)
-                    tell application id "com.apple.Notes"
-                        if folderID is "" then
-                            set dest to default folder of default account
-                        else
-                            set dest to folder id folderID
-                        end if
-                        return id of (make new note at dest with properties {body:newBody})
-                    end tell
-                end performtask
-                """,
-                arguments: [folderID, html]
-            )
-            guard let native = id.stringValue else { throw ToolInputError("Notes returned no identifier.") }
-            return Value.object(["id": .string(native)])
-        }
-    }
-
     var updateNote: Tool {
         Tool(
             name: "notes_update",
