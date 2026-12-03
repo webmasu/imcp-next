@@ -9,6 +9,9 @@ struct App: SwiftUI.App {
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var onboardingWizardController = OnboardingWizardWindowController()
+    // Held here, because ContentView is rebuilt on every state change,
+    // and each rebuild would make a new About window.
+    @State private var aboutWindowController = AboutWindowController()
 
     var body: some Scene {
         @Bindable var appDelegate = appDelegate
@@ -22,6 +25,7 @@ struct App: SwiftUI.App {
             ContentView(
                 serverManager: serverController,
                 isEnabled: $isEnabled,
+                aboutWindowController: aboutWindowController,
                 onboardingWizardController: onboardingWizardController,
                 hasCompletedOnboarding: $hasCompletedOnboarding
             )

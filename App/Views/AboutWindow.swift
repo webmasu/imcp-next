@@ -10,7 +10,7 @@ class AboutWindowController: NSWindowController {
             defer: false
         )
         window.center()
-        window.title = "About iMCP"
+        window.title = "About \(Bundle.main.displayName ?? "iMCP")"
         window.contentView = NSHostingView(rootView: AboutView())
         window.isReleasedWhenClosed = false
         self.init(window: window)

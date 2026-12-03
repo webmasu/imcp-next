@@ -18,12 +18,13 @@ struct ContentView: View {
     init(
         serverManager: ServerController,
         isEnabled: Binding<Bool>,
+        aboutWindowController: AboutWindowController,
         onboardingWizardController: OnboardingWizardWindowController,
         hasCompletedOnboarding: Binding<Bool>
     ) {
         self.serverController = serverManager
         self._isEnabled = isEnabled
-        self.aboutWindowController = AboutWindowController()
+        self.aboutWindowController = aboutWindowController
         self.onboardingWizardController = onboardingWizardController
         self._hasCompletedOnboarding = hasCompletedOnboarding
     }
