@@ -2161,6 +2161,8 @@ final class PhotosService: Service {
         let root: URL
         private let lock = NSLock()
         private var closedConnections: Set<UUID> = []
+        /// Open connections whose clients run on another device, which can't open a file on this Mac.
+        private var remoteConnections: Set<UUID> = []
 
         init(root: URL) {
             self.root = root
@@ -2208,10 +2210,17 @@ final class PhotosService: Service {
             withLock { removeItem(at: url) }
         }
 
+        /// Records that a connection's client runs on another device,
+        /// so that writes for it are refused instead of returning a file URL that it can't open.
+        func markRemote(_ connectionID: UUID) {
+            withLock { _ = remoteConnections.insert(connectionID) }
+        }
+
         /// Records that a connection closed, and removes its files.
         func close(_ connectionID: UUID) {
             withLock {
                 closedConnections.insert(connectionID)
+                remoteConnections.remove(connectionID)
                 removeItem(at: directory(for: connectionID))
             }
         }
@@ -2224,6 +2233,9 @@ final class PhotosService: Service {
         private func createFileLocked(pathExtension: String, for connectionID: UUID?) throws -> URL {
             if let connectionID, closedConnections.contains(connectionID) {
                 throw PhotosError.connectionClosed
+            }
+            if let connectionID, remoteConnections.contains(connectionID) {
+                throw PhotosError.referenceOverRemoteAccess
             }
             let directory = directory(for: connectionID)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -2284,6 +2296,12 @@ final class PhotosService: Service {
             object["height"] = .int(height)
         }
         return .object(object)
+    }
+
+    /// Records that a connection's client runs on another device, such as over remote access,
+    /// so that tools refuse to return images to it by reference.
+    static func markRemoteConnection(_ connectionID: UUID) {
+        referenceFiles.markRemote(connectionID)
     }
 
     /// Removes the files that tools wrote for a connection that closed,
@@ -2352,6 +2370,7 @@ final class PhotosService: Service {
         case encodingFailed
         case fileNotWritten(String)
         case connectionClosed
+        case referenceOverRemoteAccess
         case pickerOpen
         case pickerTimedOut(Duration)
 
@@ -2422,6 +2441,9 @@ final class PhotosService: Service {
                 return "The image could not be encoded"
             case .connectionClosed:
                 return "The client connection closed before the file was written"
+            case .referenceOverRemoteAccess:
+                return
+                    "output reference writes a file on the Mac, which a client on another device can't open; use output image"
             case .fileNotWritten(let path):
                 return "The file at \(path) could not be written"
             case .pickerOpen:

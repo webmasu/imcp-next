@@ -188,6 +188,9 @@ actor RemoteAccessServer {
         case needsLogin(URL?)
         /// An admin of the tailnet must approve the node.
         case needsApproval
+        /// The node logged in with tags, so iMCP can't tell which user owns it.
+        /// Logging out is the way to log in again with a user's account.
+        case tagged
         case running(Endpoint)
         case loggingOut
         case failed(String)
@@ -200,6 +203,7 @@ actor RemoteAccessServer {
             case .starting: "starting"
             case .needsLogin: "needsLogin"
             case .needsApproval: "needsApproval"
+            case .tagged: "tagged"
             case .running: "running"
             case .loggingOut: "loggingOut"
             case .failed: "failed"
@@ -234,8 +238,6 @@ actor RemoteAccessServer {
     static let failedLookupLifetime: TimeInterval = 5
     /// How long a session with no requests and no open streams lasts.
     static let sessionIdleTimeout: TimeInterval = 60 * 60
-    /// How often iMCP reads the node's status while the node is on the tailnet.
-    static let refreshInterval: Duration = .seconds(15)
     /// How often iMCP reads the node's status while it starts or waits for a login.
     static let startingRefreshInterval: Duration = .seconds(1)
 
@@ -243,18 +245,30 @@ actor RemoteAccessServer {
         let tokenID: UUID
         /// The stable ID of the device that started the session.
         let deviceID: String
+        /// The ID that the session's tool calls run under.
+        let connectionID: UUID
         let transport: StatefulHTTPServerTransport
         let server: MCP.Server
         var lastActivity: Date
         var openStreams: Int
+        /// The bytes of the events that the session's streams sent.
+        var sentBytes = 0
     }
 
     private let tokenStore: AccessTokenStore
     private let stateDirectory: URL
     private let makeNode: @Sendable (TailnetNodeConfiguration) async throws -> any TailnetNode
-    private let makeSessionServer: @Sendable (UUID) async -> MCP.Server?
+    private let makeSessionServer: @Sendable (_ tokenID: UUID, _ connectionID: UUID) async -> MCP.Server?
+    /// Releases what tool calls kept for a session's connection, such as files, once the session ends.
+    private let sessionClosed: @Sendable (_ connectionID: UUID) -> Void
     /// How long iMCP trusts a whois answer before it asks again.
     private let peerLifetime: TimeInterval
+    /// How often iMCP reads the node's status while the node is on the tailnet.
+    private let refreshInterval: Duration
+    /// The bytes that a session's streams can send before the session ends.
+    /// The transport keeps every event that it sends until its session ends, so that a client can resume,
+    /// so this limits the memory that one session holds.
+    private let maximumSessionBytes: Int
 
     private var configuration = Configuration(isEnabled: false, port: defaultPort, hostname: "")
     private var stateHandler: (@Sendable (State) -> Void)?
@@ -273,7 +287,9 @@ actor RemoteAccessServer {
     private var monitorTask: Task<Void, Never>?
     /// The node's identity, while the server listens on its address.
     private var identity: TailnetSelf?
-    private var isListening = false
+    /// The address that the listener is bound to, or `nil` when the server isn't listening.
+    /// It stays bound while the node is off the tailnet, such as when it needs a login.
+    private var listeningAddress: String?
     /// The tasks that serve open connections.
     private var connections: [UUID: Task<Void, Never>] = [:]
     /// The remote address of each open connection.
@@ -292,14 +308,20 @@ actor RemoteAccessServer {
         tokenStore: AccessTokenStore,
         stateDirectory: URL,
         makeNode: @escaping @Sendable (TailnetNodeConfiguration) async throws -> any TailnetNode,
-        makeSessionServer: @escaping @Sendable (UUID) async -> MCP.Server?,
-        peerLifetime: TimeInterval = 60
+        sessionClosed: @escaping @Sendable (_ connectionID: UUID) -> Void = { _ in },
+        makeSessionServer: @escaping @Sendable (_ tokenID: UUID, _ connectionID: UUID) async -> MCP.Server?,
+        peerLifetime: TimeInterval = 60,
+        refreshInterval: Duration = .seconds(15),
+        maximumSessionBytes: Int = 64 << 20
     ) {
         self.tokenStore = tokenStore
         self.stateDirectory = stateDirectory
         self.makeNode = makeNode
         self.makeSessionServer = makeSessionServer
+        self.sessionClosed = sessionClosed
         self.peerLifetime = peerLifetime
+        self.refreshInterval = refreshInterval
+        self.maximumSessionBytes = maximumSessionBytes
     }
 
     func setHandlers(
@@ -363,6 +385,8 @@ actor RemoteAccessServer {
 
     private func startNode(authKey: String? = nil) async {
         await stopNode()
+        // A refresh can start the node again, and remote access can turn off while the node stops.
+        guard configuration.isEnabled else { return }
         guard configuration.port != 0 else {
             state = .failed("Choose a port from 1 to 65535.")
             return
@@ -386,7 +410,7 @@ actor RemoteAccessServer {
         let node = self.node
         self.node = nil
         identity = nil
-        isListening = false
+        listeningAddress = nil
         peers.removeAll()
         // A cancelled connection ends its stream and handles no more requests.
         // Each task closes its own connection, because closing it during a read isn't safe.
@@ -415,7 +439,7 @@ actor RemoteAccessServer {
             await refresh(node, generation: current)
             await revalidatePeers(node, generation: current)
             await closeIdleSessions()
-            try? await Task.sleep(for: identity == nil ? Self.startingRefreshInterval : Self.refreshInterval)
+            try? await Task.sleep(for: identity == nil ? Self.startingRefreshInterval : refreshInterval)
         }
     }
 
@@ -452,27 +476,27 @@ actor RemoteAccessServer {
                 peers.removeAll()
                 await closeAllSessions()
             }
-            state = .failed(
-                "This node has tags, so iMCP can't tell which user owns it. Log out, then log in with your own account."
-            )
+            state = .tagged
+            return
+        }
+        if let listeningAddress, listeningAddress != me.ipv4Address {
+            // The listener can't move to another address, so start over.
+            // This also covers a node that logs in again and gets a new address,
+            // which clears the identity first.
+            await startNode()
             return
         }
         if let identity, identity != me {
-            if identity.ipv4Address != me.ipv4Address {
-                // The listener can't move to another address, so start over.
-                await startNode()
-                return
-            }
             peers.removeAll()
             await closeAllSessions()
         }
         identity = me
 
-        if !isListening {
+        if listeningAddress == nil {
             do {
                 let listener = try await node.listen(on: me.ipv4Address, port: configuration.port)
                 guard current == generation else { return }
-                isListening = true
+                listeningAddress = me.ipv4Address
                 acceptConnections(from: listener, node: node, generation: current)
                 log.notice("Remote access listening on \(me.ipv4Address, privacy: .public):\(self.configuration.port)")
             } catch {
@@ -520,7 +544,7 @@ actor RemoteAccessServer {
     /// Lets the next refresh listen again if the node is still running.
     private func listenerEnded(generation current: Int) {
         guard current == generation else { return }
-        isListening = false
+        listeningAddress = nil
     }
 
     // MARK: Connections
@@ -555,7 +579,9 @@ actor RemoteAccessServer {
                     Self.logRequest(request, response: response, from: peer)
                     return (response, keepAlive: true)
                 },
-                streamEnded: { sessionID in await self.streamEnded(sessionID: sessionID) }
+                streamEnded: { sessionID, sentBytes in
+                    await self.streamEnded(sessionID: sessionID, sentBytes: sentBytes)
+                }
             )
             self.connectionClosed(id)
         }
@@ -635,9 +661,11 @@ actor RemoteAccessServer {
     private var originValidator: OriginValidator {
         let port = configuration.port
         let hosts = (identity?.hostNames ?? []).map { $0.lowercased() }
+        // Clients leave the default port out of `Host` and `Origin`, so on port 80 a bare name matches too.
+        let authorities = hosts.map { "\($0):\(port)" } + (port == 80 ? hosts : [])
         return OriginValidator(
-            allowedHosts: hosts.map { "\($0):\(port)" },
-            allowedOrigins: hosts.map { "http://\($0):\(port)" }
+            allowedHosts: authorities,
+            allowedOrigins: authorities.map { "http://\($0)" }
         )
     }
 
@@ -750,6 +778,18 @@ actor RemoteAccessServer {
             pendingSessionsByToken[token.id, default: 1] -= 1
             if pendingSessionsByToken[token.id] == 0 { pendingSessionsByToken.removeValue(forKey: token.id) }
         }
+        // Refuse a request that the transport would refuse before ending another session to make room.
+        let initialization = HTTPValidationContext(
+            httpMethod: "POST",
+            sessionID: nil,
+            isInitializationRequest: true,
+            supportedProtocolVersions: MCP.Version.supported
+        )
+        if let rejection = StandardValidationPipeline(validators: Self.headerValidators)
+            .validate(request, context: initialization)
+        {
+            return rejection
+        }
         let ownSessions = sessions.values.filter { $0.tokenID == token.id }
         if ownSessions.count + (pendingSessionsByToken[token.id] ?? 0) > Self.maximumSessionsPerToken,
             let oldest = ownSessions.min(by: { $0.lastActivity < $1.lastActivity })
@@ -767,18 +807,19 @@ actor RemoteAccessServer {
                 return .error(statusCode: 503, .internalError("Service Unavailable: Too many sessions."))
             }
         }
-        guard epoch == sessionEpoch, let server = await makeSessionServer(token.id), epoch == sessionEpoch else {
+        guard epoch == sessionEpoch else { return Self.unavailableResponse }
+        let connectionID = UUID()
+        // Release what the connection holds on every path that doesn't keep the session.
+        var isKept = false
+        defer { if !isKept { sessionClosed(connectionID) } }
+        guard let server = await makeSessionServer(token.id, connectionID), epoch == sessionEpoch else {
             return Self.unavailableResponse
         }
 
         let transport = StatefulHTTPServerTransport(
-            validationPipeline: StandardValidationPipeline(validators: [
-                originValidator,
-                AcceptHeaderValidator(mode: .sseRequired),
-                ContentTypeValidator(),
-                ProtocolVersionValidator(),
-                SessionValidator(),
-            ])
+            validationPipeline: StandardValidationPipeline(
+                validators: [originValidator] + Self.headerValidators + [SessionValidator()]
+            )
         )
         let tokenID = token.id
         do {
@@ -822,16 +863,24 @@ actor RemoteAccessServer {
         sessions[sessionID] = Session(
             tokenID: tokenID,
             deviceID: peer.stableID,
+            connectionID: connectionID,
             transport: transport,
             server: server,
             lastActivity: Date(),
             openStreams: openStreams
         )
+        isKept = true
         tokenUsageHandler?()
         log.notice(
             "Remote session started with token \(token.name, privacy: .public) from \(peer.deviceName, privacy: .public)"
         )
         return response
+    }
+
+    /// The checks of a request's headers that a session's transport makes,
+    /// which a start also makes before it ends another session.
+    private static var headerValidators: [any HTTPRequestValidator] {
+        [AcceptHeaderValidator(mode: .sseRequired), ContentTypeValidator(), ProtocolVersionValidator()]
     }
 
     private static var unavailableResponse: MCP.HTTPResponse {
@@ -853,10 +902,18 @@ actor RemoteAccessServer {
         return .error(statusCode: 403, .invalidRequest("Forbidden: This access token is bound to another device."))
     }
 
-    private func streamEnded(sessionID: String?) {
-        guard let sessionID, let session = sessions[sessionID] else { return }
-        sessions[sessionID]?.openStreams = max(0, session.openStreams - 1)
-        sessions[sessionID]?.lastActivity = Date()
+    private func streamEnded(sessionID: String?, sentBytes: Int) async {
+        guard let sessionID, var session = sessions[sessionID] else { return }
+        session.openStreams = max(0, session.openStreams - 1)
+        session.lastActivity = Date()
+        session.sentBytes += sentBytes
+        sessions[sessionID] = session
+        if session.sentBytes > maximumSessionBytes {
+            // Ending the session frees the events that its transport keeps.
+            // The client already has this stream's events, and starts a new session after a 404.
+            log.notice("Closing a remote session that sent \(session.sentBytes) bytes")
+            await closeSessions { $0.transport === session.transport }
+        }
     }
 
     private func closeIdleSessions() async {
@@ -876,6 +933,7 @@ actor RemoteAccessServer {
             sessions.removeValue(forKey: id)
             await session.transport.disconnect()
             await session.server.stop()
+            sessionClosed(session.connectionID)
         }
         if !closing.isEmpty {
             log.info("Closed \(closing.count) remote sessions")
@@ -944,6 +1002,8 @@ actor RemoteAccessServer {
 /// It reads a request, writes the response, and repeats while the client keeps the connection open.
 final class HTTPServerConnection: @unchecked Sendable {
     typealias Handler = @Sendable (HTTPRequestMessage) async -> (MCP.HTTPResponse, keepAlive: Bool)
+    /// Called when a stream response ends, with its session ID and the bytes of the events that it sent.
+    typealias StreamEnded = @Sendable (_ sessionID: String?, _ sentBytes: Int) async -> Void
 
     /// How long a connection can wait for a request.
     static let idleTimeout: Duration = .seconds(120)
@@ -965,18 +1025,18 @@ final class HTTPServerConnection: @unchecked Sendable {
 
     /// Sends `response` without reading a request, then closes the connection.
     func refuse(_ response: MCP.HTTPResponse) async {
-        _ = await write(response, keepAlive: false, streamEnded: { _ in })
+        _ = await write(response, keepAlive: false, streamEnded: { _, _ in })
         await connection.close()
     }
 
     /// Serves requests until the client or the handler ends the connection, then closes it.
-    func serve(_ handler: Handler, streamEnded: @Sendable (String?) async -> Void) async {
+    func serve(_ handler: Handler, streamEnded: StreamEnded) async {
         await serveRequests(handler, streamEnded: streamEnded)
         // No read is in progress here, so closing can't affect a reused descriptor.
         await connection.close()
     }
 
-    private func serveRequests(_ handler: Handler, streamEnded: @Sendable (String?) async -> Void) async {
+    private func serveRequests(_ handler: Handler, streamEnded: StreamEnded) async {
         while let result = await readRequest() {
             // The server cancels the connection when it stops.
             guard !Task.isCancelled else { return }
@@ -1050,7 +1110,7 @@ final class HTTPServerConnection: @unchecked Sendable {
     private func write(
         _ response: MCP.HTTPResponse,
         keepAlive: Bool,
-        streamEnded: @Sendable (String?) async -> Void
+        streamEnded: StreamEnded
     ) async -> Bool {
         guard case .stream(let stream, var headers) = response else {
             let body = response.bodyData ?? Data()
@@ -1068,41 +1128,51 @@ final class HTTPServerConnection: @unchecked Sendable {
         headers["X-Accel-Buffering"] = "no"
         let head = HTTPResponseEncoder.head(status: 200, headers: headers, contentLength: nil, keepAlive: keepAlive)
         var sent = await send(head)
+        var sentBytes = 0
         if sent {
-            sent = await pipe(stream)
+            (sent, sentBytes) = await pipe(stream)
         }
         if sent {
             sent = await send(HTTPResponseEncoder.lastChunk)
         }
-        await streamEnded(sessionID)
+        await streamEnded(sessionID, sentBytes)
         return sent
     }
 
     /// Sends a stream's events as chunks, with a comment while the stream is quiet.
-    private func pipe(_ stream: AsyncThrowingStream<Data, Swift.Error>) async -> Bool {
-        await withTaskGroup(of: Bool?.self) { group in
+    /// Returns whether the stream ended without a failed send, and the bytes of the events that it took.
+    private func pipe(_ stream: AsyncThrowingStream<Data, Swift.Error>) async -> (sent: Bool, bytes: Int) {
+        await withTaskGroup(of: (sent: Bool, bytes: Int)?.self) { group in
             group.addTask {
+                var bytes = 0
                 do {
                     for try await event in stream {
-                        guard await self.send(HTTPResponseEncoder.chunk(event)) else { return false }
+                        bytes += event.count
+                        guard await self.send(HTTPResponseEncoder.chunk(event)) else { return (false, bytes) }
                     }
                 } catch {
                     log.debug("Remote event stream ended with an error: \(error)")
                 }
-                return true
+                return (true, bytes)
             }
             group.addTask {
                 while true {
                     try? await Task.sleep(for: Self.keepAliveInterval)
                     if Task.isCancelled { return nil }
                     guard await self.send(HTTPResponseEncoder.chunk(Data(": keep-alive\n\n".utf8))) else {
-                        return false
+                        return (false, 0)
                     }
                 }
             }
-            let result = await group.next() ?? nil
+            // The first task to end decides whether the stream was sent.
+            let first = await group.next() ?? nil
             group.cancelAll()
-            return result ?? false
+            // The events task still reports its bytes when a failed keep-alive ends the stream first.
+            var bytes = first?.bytes ?? 0
+            for await result in group {
+                bytes += result?.bytes ?? 0
+            }
+            return (first?.sent ?? false, bytes)
         }
     }
 }
