@@ -29,6 +29,15 @@
       }
     },
     {
+      "identity" : "libtailscale",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/libtailscale",
+      "state" : {
+        "revision" : "73c25e6250a0220219107ab545d6ab4fdc110563",
+        "version" : "0.2.0-imcp.2"
+      }
+    },
+    {
       "identity" : "ontology",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/Ontology",
