@@ -47,8 +47,17 @@ enum WriteSettingsMigration {
                 ServiceWrites.setEnabled(true, serviceID: serviceID, defaults: defaults)
             }
         }
+        // With the earlier switches off, none of the service's write tools could run,
+        // whatever its "Allow tools that make changes" key said, so that key now says off.
+        func keepChangesOff(_ serviceID: String) {
+            ServiceWrites.setEnabled(false, serviceID: serviceID, defaults: defaults)
+        }
 
-        if defaults.bool(forKey: Legacy.busyCalChanges) { allowChanges("BusyCalService") }
+        if defaults.bool(forKey: Legacy.busyCalChanges) {
+            allowChanges("BusyCalService")
+        } else {
+            keepChangesOff("BusyCalService")
+        }
 
         let send = defaults.bool(forKey: Legacy.messagesSend)
         let changes = defaults.bool(forKey: Legacy.messagesChanges)
@@ -61,6 +70,8 @@ enum WriteSettingsMigration {
             } else {
                 disabled.formUnion(messagesChangeTools.subtracting(offByDefault))
             }
+        } else {
+            keepChangesOff("MessageService")
         }
 
         let create = defaults.bool(forKey: Legacy.busyContactsCreate)
@@ -69,6 +80,8 @@ enum WriteSettingsMigration {
             allowChanges("BusyContactsService")
             if !create { disabled.insert("busycontacts_create") }
             if !update { disabled.insert("busycontacts_update") }
+        } else {
+            keepChangesOff("BusyContactsService")
         }
 
         if defaults.bool(forKey: Legacy.contactsDelete) { turnedOn.insert("contacts_delete") }

@@ -1323,11 +1323,13 @@ The Mac's iCloud account must have access to the home,
 and writes can require the owner or administrator role.
 
 When updating the fork from source,
-rebuild the helper from the tag that matches the new version:
+rebuild the helper from the same commit as the app.
+The fork has no release tags of its own:
+a helper built from an upstream tag pairs with upstream iMCP, not with iMCP Next.
 
 ```console
-git fetch --tags
-git checkout <version>
+git switch main
+git pull
 Scripts/install-helper.sh
 ```
 

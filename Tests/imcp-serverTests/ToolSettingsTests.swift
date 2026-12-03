@@ -66,10 +66,11 @@ final class ToolSettingsTests: XCTestCase {
         defaults.object(forKey: ServiceWrites.settingKey(forService: serviceID)) as? Bool
     }
 
-    func testFreshInstallLeavesEverySettingAtItsDefault() {
+    func testFreshInstallKeepsChangesOff() {
         migrate()
-        XCTAssertNil(writes("MessageService"))
-        XCTAssertNil(writes("BusyCalService"))
+        XCTAssertEqual(writes("MessageService"), false)
+        XCTAssertEqual(writes("BusyCalService"), false)
+        XCTAssertEqual(writes("BusyContactsService"), false)
         XCTAssertEqual(ToolSettings.load(offByDefault: offByDefault, defaults: defaults), offByDefault)
         XCTAssertEqual(defaults.integer(forKey: WriteSettingsMigration.versionKey), 1)
     }
@@ -102,6 +103,17 @@ final class ToolSettingsTests: XCTestCase {
         ServiceWrites.setEnabled(false, serviceID: "MessageService", defaults: defaults)
         migrate()
         XCTAssertEqual(writes("MessageService"), false)
+    }
+
+    func testAStoredSwitchCannotTurnOnToolsThatEarlierSwitchesKeptOff() {
+        // Earlier builds showed the shared switch, but their own switches still kept every write tool off.
+        for service in ["MessageService", "BusyCalService", "BusyContactsService"] {
+            ServiceWrites.setEnabled(true, serviceID: service, defaults: defaults)
+        }
+        migrate()
+        XCTAssertEqual(writes("MessageService"), false)
+        XCTAssertEqual(writes("BusyCalService"), false)
+        XCTAssertEqual(writes("BusyContactsService"), false)
     }
 
     func testAdvancedMessagesSwitchKeepsItsToolsOn() {

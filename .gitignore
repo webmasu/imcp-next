@@ -36,3 +36,6 @@ playground.xcworkspace
 
 # Release artifacts
 dist/
+
+# Python bytecode from running the bridge scripts and their tests
+__pycache__/
