@@ -22,6 +22,30 @@ enum OnboardingGate {
     }
 }
 
+/// Which setup wizard card a name that a connected client reported belongs to.
+///
+/// Clients report their own names. Claude Desktop reports `claude-ai`, and
+/// Claude Code reports `claude-code`, which connects through Other,
+/// so a plain "claude" match would show Claude Desktop as connected after Claude Code.
+/// ChatGPT reports a Codex name such as `codex-mcp-client`, the same as the Codex CLI.
+/// Both read ~/.codex/config.toml, so the wizard counts either as ChatGPT.
+enum OnboardingClientName {
+    static func isClaudeDesktop(_ reportedName: String) -> Bool {
+        let name = letters(of: reportedName)
+        return name.contains("claude") && !name.contains("claudecode")
+    }
+
+    static func isChatGPT(_ reportedName: String) -> Bool {
+        let name = letters(of: reportedName)
+        return name.contains("chatgpt") || name.contains("codex")
+    }
+
+    /// The lowercased letters, so that `claude-code`, `claude_code` and `Claude Code` compare alike.
+    private static func letters(of name: String) -> String {
+        String(name.lowercased().filter(\.isLetter))
+    }
+}
+
 /// The setup wizard's sample lookup, which must end at its deadline.
 enum OnboardingLookup {
     /// The result of `operation`, or nil when it throws,

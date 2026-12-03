@@ -47,14 +47,11 @@ enum WizardClient: String, CaseIterable, Identifiable {
     }
 
     /// Whether a name that a connected client reported belongs to this app.
-    ///
-    /// Clients report their own names: ChatGPT reports a Codex name,
-    /// so this accepts either spelling for it.
+    /// `OnboardingClientName` explains the rules.
     func matches(reportedName name: String) -> Bool {
-        let name = name.lowercased()
         switch self {
-        case .claudeDesktop: return name.contains("claude")
-        case .chatGPT: return name.contains("chatgpt") || name.contains("codex")
+        case .claudeDesktop: return OnboardingClientName.isClaudeDesktop(name)
+        case .chatGPT: return OnboardingClientName.isChatGPT(name)
         case .other: return false
         }
     }
@@ -300,11 +297,12 @@ struct OnboardingWizardView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("When the app connects, iMCP shows a Client Connection Request.")
+                Text("When the app connects, iMCP asks whether to allow it.")
                     .fontWeight(.medium)
                 Text(
                     "Check the app name and the services that it can use, then click Allow. "
-                        + "Select \"Always trust this client\" if you do not want to approve it each time."
+                        + "Select \"Always allow this app\" (or \"Always allow this client\") "
+                        + "if you do not want to approve it each time."
                 )
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
