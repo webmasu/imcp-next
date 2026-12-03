@@ -119,6 +119,15 @@
       }
     },
     {
+      "identity" : "swift-toml",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/swift-toml",
+      "state" : {
+        "revision" : "827506c90475e82d5a7f191f950fb3025cbdc0d6",
+        "version" : "2.0.0"
+      }
+    },
+    {
       "identity" : "topotext",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/TopoText",

@@ -11,6 +11,8 @@
 		485454500000000000000020 /* RemoteAccessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485454500000000000000010 /* RemoteAccessTests.swift */; };
 		485454500000000000000021 /* ../../App/Shared/HTTPMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485454500000000000000011 /* ../../App/Shared/HTTPMessage.swift */; };
 		485454500000000000000022 /* ../../App/Models/AccessToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485454500000000000000012 /* ../../App/Models/AccessToken.swift */; };
+		D31100000000000000000004 /* TOML in Frameworks */ = {isa = PBXBuildFile; productRef = D31100000000000000000002 /* TOML */; };
+		D31100000000000000000005 /* TOML in Frameworks */ = {isa = PBXBuildFile; productRef = D31100000000000000000003 /* TOML */; };
 		76F80A6E3EDBFB02048A6ED8 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E0E66768348853754D32208C /* Cocoa.framework */; };
 		826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */ = {isa = PBXBuildFile; productRef = DCE061F8A68D0CD546D919E2 /* ServiceLifecycle */; };
 		8DFCE9E4CBCBEB93A32E8560 /* ServiceLifecycleTestKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */; };
@@ -62,6 +64,10 @@
 		BC00000000000000000000B2 /* RecurrenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC00000000000000000000B1 /* RecurrenceTests.swift */; };
 		CA11000000000000000000B2 /* ForwardedToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11000000000000000000B1 /* ForwardedToolTests.swift */; };
 		BC0000000000000000000072 /* WeatherHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000071 /* WeatherHistoryTests.swift */; };
+		D31100000000000000000021 /* OnboardingGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31100000000000000000020 /* OnboardingGateTests.swift */; };
+		D31100000000000000000023 /* ../../App/OnboardingGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31100000000000000000022 /* ../../App/OnboardingGate.swift */; };
+		D31100000000000000000011 /* ChatGPTConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31100000000000000000010 /* ChatGPTConfigTests.swift */; };
+		D31100000000000000000013 /* ../../App/Integrations/ChatGPTConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31100000000000000000012 /* ../../App/Integrations/ChatGPTConfig.swift */; };
 		A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50000000000000000000011 /* ../../App/Services/Mail.swift */; };
 		BC0000000000000000000082 /* ../../App/Services/OutgoingMail.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000081 /* ../../App/Services/OutgoingMail.swift */; };
 		BC0000000000000000000062 /* ../../App/Services/WeatherHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000061 /* ../../App/Services/WeatherHistory.swift */; };
@@ -223,6 +229,10 @@
 		BC00000000000000000000B1 /* RecurrenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurrenceTests.swift; sourceTree = "<group>"; };
 		CA11000000000000000000B1 /* ForwardedToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardedToolTests.swift; sourceTree = "<group>"; };
 		BC0000000000000000000071 /* WeatherHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherHistoryTests.swift; sourceTree = "<group>"; };
+		D31100000000000000000020 /* OnboardingGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingGateTests.swift; sourceTree = "<group>"; };
+		D31100000000000000000022 /* ../../App/OnboardingGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/OnboardingGate.swift; sourceTree = "<group>"; };
+		D31100000000000000000010 /* ChatGPTConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTConfigTests.swift; sourceTree = "<group>"; };
+		D31100000000000000000012 /* ../../App/Integrations/ChatGPTConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Integrations/ChatGPTConfig.swift; sourceTree = "<group>"; };
 		A50000000000000000000011 /* ../../App/Services/Mail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/Mail.swift; sourceTree = "<group>"; };
 		BC0000000000000000000081 /* ../../App/Services/OutgoingMail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/OutgoingMail.swift; sourceTree = "<group>"; };
 		BC0000000000000000000061 /* ../../App/Services/WeatherHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/WeatherHistory.swift; sourceTree = "<group>"; };
@@ -348,6 +358,7 @@
 				826C0834A5B647F8A918E54D /* ServiceLifecycle in Frameworks */,
 				8DFCE9E4CBCBEB93A32E8560 /* ServiceLifecycleTestKit in Frameworks */,
 				F9E9902DC72D90F6C423EFE2 /* Logging in Frameworks */,
+				D31100000000000000000005 /* TOML in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -376,6 +387,7 @@
 				C0FFEE0000000000000000A1 /* TopoText in Frameworks */,
 				F8D8C48E2DCE0E6800369E5C /* JSONSchema in Frameworks */,
 				7A115CA1E000000000000003 /* TailscaleKit in Frameworks */,
+				D31100000000000000000004 /* TOML in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -448,6 +460,10 @@
 				BC00000000000000000000B1 /* RecurrenceTests.swift */,
 				CA11000000000000000000B1 /* ForwardedToolTests.swift */,
 				BC0000000000000000000071 /* WeatherHistoryTests.swift */,
+				D31100000000000000000020 /* OnboardingGateTests.swift */,
+				D31100000000000000000022 /* ../../App/OnboardingGate.swift */,
+				D31100000000000000000010 /* ChatGPTConfigTests.swift */,
+				D31100000000000000000012 /* ../../App/Integrations/ChatGPTConfig.swift */,
 				A50000000000000000000011 /* ../../App/Services/Mail.swift */,
 				BC0000000000000000000081 /* ../../App/Services/OutgoingMail.swift */,
 				BC0000000000000000000061 /* ../../App/Services/WeatherHistory.swift */,
@@ -570,6 +586,7 @@
 				D1E000000000000000000040 /* TopoText */,
 				1CD6B9E157EEC273F178543D /* ServiceLifecycleTestKit */,
 				48ABEE9E6903427DD79096A1 /* Logging */,
+				D31100000000000000000003 /* TOML */,
 			);
 			productName = "imcp-serverTests";
 			productReference = 6A5CFBBEC66BC8CDA9D65496 /* imcp-serverTests.xctest */;
@@ -634,6 +651,7 @@
 				F8D7C3192DCBD32100A4775F /* MCP */,
 				F8D8C48D2DCE0E6800369E5C /* JSONSchema */,
 				7A115CA1E000000000000002 /* TailscaleKit */,
+				D31100000000000000000002 /* TOML */,
 			);
 			productName = iMCP;
 			productReference = F8F44E6D2D59038D0075D79C /* iMCP.app */;
@@ -736,6 +754,7 @@
 				F8D7C3182DCBD32100A4775F /* XCRemoteSwiftPackageReference "swift-sdk" */,
 				F8D8C48C2DCE0E6800369E5C /* XCRemoteSwiftPackageReference "JSONSchema" */,
 				7A115CA1E000000000000001 /* XCRemoteSwiftPackageReference "libtailscale" */,
+				D31100000000000000000001 /* XCRemoteSwiftPackageReference "swift-toml" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F8F44E6E2D59038D0075D79C /* Products */;
@@ -849,6 +868,10 @@
 				BC00000000000000000000B2 /* RecurrenceTests.swift in Sources */,
 				CA11000000000000000000B2 /* ForwardedToolTests.swift in Sources */,
 				BC0000000000000000000072 /* WeatherHistoryTests.swift in Sources */,
+				D31100000000000000000021 /* OnboardingGateTests.swift in Sources */,
+				D31100000000000000000023 /* ../../App/OnboardingGate.swift in Sources */,
+				D31100000000000000000011 /* ChatGPTConfigTests.swift in Sources */,
+				D31100000000000000000013 /* ../../App/Integrations/ChatGPTConfig.swift in Sources */,
 				A50000000000000000000021 /* ../../App/Services/Mail.swift in Sources */,
 				BC0000000000000000000082 /* ../../App/Services/OutgoingMail.swift in Sources */,
 				BC0000000000000000000062 /* ../../App/Services/WeatherHistory.swift in Sources */,
@@ -1529,6 +1552,14 @@
 				version = "0.2.0-imcp.2";
 			};
 		};
+		D31100000000000000000001 /* XCRemoteSwiftPackageReference "swift-toml" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mattt/swift-toml";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1634,6 +1665,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7A115CA1E000000000000001 /* XCRemoteSwiftPackageReference "libtailscale" */;
 			productName = TailscaleKit;
+		};
+		D31100000000000000000002 /* TOML */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D31100000000000000000001 /* XCRemoteSwiftPackageReference "swift-toml" */;
+			productName = TOML;
+		};
+		D31100000000000000000003 /* TOML */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D31100000000000000000001 /* XCRemoteSwiftPackageReference "swift-toml" */;
+			productName = TOML;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
