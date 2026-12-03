@@ -92,13 +92,13 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Divider()
 
-                MenuButton("Settings...") {
+                MenuButton("Settings…") {
                     // openSettings() alone is unreliable for this accessory (LSUIElement) app.
                     NSApp.activate(ignoringOtherApps: true)
                     openSettings()
                 }
 
-                MenuButton("About iMCP") {
+                MenuButton("About \(Bundle.main.displayName ?? "iMCP")") {
                     aboutWindowController.showWindow(nil)
                     NSApp.activate(ignoringOtherApps: true)
                 }

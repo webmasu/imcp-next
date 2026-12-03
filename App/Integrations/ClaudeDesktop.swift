@@ -47,7 +47,7 @@ enum ClaudeDesktop {
                 try updateConfig(at: configURL, hasBookmark: bookmarkedURL != nil) { url in
                     try ClaudeDesktopSettings.update(
                         at: url,
-                        command: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/imcp-server").path
+                        command: ServerCommand.path
                     )
                 }
                 log.notice("Configuration updated successfully")

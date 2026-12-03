@@ -203,10 +203,6 @@ struct ClientsSettingsView: View {
     @ObservedObject var serverController: ServerController
     @State private var isConfirmingRemoveAll = false
 
-    private let serverCommand = Bundle.main.bundleURL
-        .appendingPathComponent("Contents/MacOS/imcp-server")
-        .path
-
     var body: some View {
         let trustedClients = serverController.trustedClients
         let legacyTrustedClientNames = serverController.legacyTrustedClientNames
@@ -223,15 +219,21 @@ struct ClientsSettingsView: View {
                 }
 
                 LabeledContent {
+                    Button("Set Up…") {
+                        ChatGPT.showConfigurationPanel()
+                    }
+                } label: {
+                    Text("ChatGPT and Codex")
+                    Text("Adds iMCP to ~/.codex/config.toml, which ChatGPT, the Codex CLI and the IDE extension share.")
+                }
+
+                LabeledContent {
                     Button("Copy") {
-                        let pasteboard = NSPasteboard.general
-                        pasteboard.clearContents()
-                        pasteboard.setString(serverCommand, forType: .string)
-                        _ = NSSound.play(.pop)
+                        ServerCommand.copy()
                     }
                 } label: {
                     Text("Server Command")
-                    Text(serverCommand)
+                    Text(ServerCommand.path)
                         .textSelection(.enabled)
                 }
             }

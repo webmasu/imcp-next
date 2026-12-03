@@ -1,20 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The server command that STDIO clients start.
-enum ServerCommand {
-    static var path: String {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/imcp-server").path
-    }
-
-    static func copy() {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(path, forType: .string)
-        _ = NSSound.play(.pop)
-    }
-}
-
 /// An app that the wizard can connect, and how the system finds it.
 ///
 /// Claude Desktop's bundle identifier is `com.anthropic.claudefordesktop`.

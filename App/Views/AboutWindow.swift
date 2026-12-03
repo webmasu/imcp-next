@@ -30,7 +30,7 @@ private struct AboutView: View {
                 // Right column - App info and links
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("iMCP")
+                        Text(Bundle.main.displayName ?? "iMCP")
                             .font(.system(size: 24, weight: .medium))
 
                         if let shortVersionString = Bundle.main.shortVersionString {
@@ -40,10 +40,10 @@ private struct AboutView: View {
                     }
                     .padding(.top, 20)
 
-                    Button("Report an Issue...") {
-                        NSWorkspace.shared.open(
-                            URL(string: "https://github.com/mattt/iMCP/issues/new")!
-                        )
+                    // iMCP Next isn't mattt/iMCP, so it links to its own repository,
+                    // which has no issue tracker.
+                    Button("iMCP Next on GitHub") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/webmasu/imcp-next")!)
                     }
                 }
             }
