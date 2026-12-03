@@ -46,31 +46,31 @@ let recurrenceSchema: JSONSchema = .anyOf([
             ),
             "daysOfTheWeek": .array(
                 description:
-                    "Days of the week the item repeats on; prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month, e.g. \"second tuesday\"",
+                    "Days of the week the item repeats on; not for daily rules. Prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month or year, e.g. \"second tuesday\"; ordinals need a monthly or yearly rule",
                 items: .string(enum: recurrenceDayValues.map { .string($0) })
             ),
             "daysOfTheMonth": .array(
                 description:
-                    "Days of the month the item repeats on; nonzero, with negatives counting from the end (-1 is the last day)",
+                    "Days of the month the item repeats on, for monthly rules only; nonzero, with negatives counting from the end (-1 is the last day)",
                 items: .integer(minimum: -31, maximum: 31)
             ),
             "monthsOfTheYear": .array(
-                description: "Months the item repeats in",
+                description: "Months the item repeats in, for yearly rules only",
                 items: .string(enum: monthNames.map { .string($0) })
             ),
             "weeksOfTheYear": .array(
                 description:
-                    "Weeks of the year the item repeats in; nonzero, with negatives counting from the end",
+                    "Weeks of the year the item repeats in, for yearly rules only; nonzero, with negatives counting from the end",
                 items: .integer(minimum: -53, maximum: 53)
             ),
             "daysOfTheYear": .array(
                 description:
-                    "Days of the year the item repeats on; nonzero, with negatives counting from the end",
+                    "Days of the year the item repeats on, for yearly rules only; nonzero, with negatives counting from the end",
                 items: .integer(minimum: -366, maximum: 366)
             ),
             "setPositions": .array(
                 description:
-                    "Which of the matched occurrences to keep; nonzero, e.g. -1 for the last one of each period",
+                    "Which of the occurrences matched by the other lists to keep; nonzero, e.g. -1 for the last one of each period",
                 items: .integer(minimum: -366, maximum: 366)
             ),
             "end": .object(
@@ -148,31 +148,31 @@ private let reminderProperties: OrderedDictionary<String, JSONSchema> = [
                 ),
                 "daysOfTheWeek": .array(
                     description:
-                        "Days of the week the reminder repeats on; prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month, e.g. \"second tuesday\"",
+                        "Days of the week the reminder repeats on; not for daily rules. Prefix an ordinal (first through fifth, last, or second-to-last through fifth-to-last) to repeat on one weekday of the month or year, e.g. \"second tuesday\"; ordinals need a monthly or yearly rule",
                     items: .string(enum: recurrenceDayValues.map { .string($0) })
                 ),
                 "daysOfTheMonth": .array(
                     description:
-                        "Days of the month the reminder repeats on; nonzero, with negatives counting from the end (-1 is the last day)",
+                        "Days of the month the reminder repeats on, for monthly rules only; nonzero, with negatives counting from the end (-1 is the last day)",
                     items: .integer(minimum: -31, maximum: 31)
                 ),
                 "monthsOfTheYear": .array(
-                    description: "Months the reminder repeats in",
+                    description: "Months the reminder repeats in, for yearly rules only",
                     items: .string(enum: monthNames.map { .string($0) })
                 ),
                 "weeksOfTheYear": .array(
                     description:
-                        "Weeks of the year the reminder repeats in; nonzero, with negatives counting from the end",
+                        "Weeks of the year the reminder repeats in, for yearly rules only; nonzero, with negatives counting from the end",
                     items: .integer(minimum: -53, maximum: 53)
                 ),
                 "daysOfTheYear": .array(
                     description:
-                        "Days of the year the reminder repeats on; nonzero, with negatives counting from the end",
+                        "Days of the year the reminder repeats on, for yearly rules only; nonzero, with negatives counting from the end",
                     items: .integer(minimum: -366, maximum: 366)
                 ),
                 "setPositions": .array(
                     description:
-                        "Which of the matched occurrences to keep; nonzero, e.g. -1 for the last one of each period",
+                        "Which of the occurrences matched by the other lists to keep; nonzero, e.g. -1 for the last one of each period",
                     items: .integer(minimum: -366, maximum: 366)
                 ),
                 "end": .object(
@@ -450,7 +450,7 @@ final class RemindersService: Service {
                     ),
                     "lists": .array(
                         description:
-                            "Names of reminder lists to fetch from; if empty, fetches from all lists",
+                            "Names of reminder lists to fetch from; if empty, fetches from all lists. A name that matches no list is an error.",
                         items: .string()
                     ),
                     "query": .string(
@@ -476,15 +476,14 @@ final class RemindersService: Service {
 
             // Filter reminder lists based on provided names
             var reminderLists = self.eventStore.calendars(for: .reminder)
-            if case .array(let listNames) = arguments["lists"],
-                !listNames.isEmpty
-            {
-                let requestedNames = Set(
-                    listNames.compactMap { $0.stringValue?.lowercased() }
-                )
-                reminderLists = reminderLists.filter {
-                    requestedNames.contains($0.title.lowercased())
+            switch arguments["lists"] {
+            case nil, .null: break
+            case .array(let listNames):
+                if !listNames.isEmpty {
+                    reminderLists = try Self.fetchLists(named: listNames, in: reminderLists)
                 }
+            default:
+                throw ToolInputError("lists must be an array of list names.")
             }
 
             func bound(_ key: String) throws -> (date: Date, isDateOnly: Bool)? {
@@ -1606,6 +1605,29 @@ final class RemindersService: Service {
         }
     }
 
+    /// The lists reminders_fetch reads from, matched by title without regard
+    /// to case. Every name must match a list: an unmatched name would leave
+    /// an empty filter, and EventKit can read that as every list (it does
+    /// for events), so a typo would widen the fetch instead of narrowing it.
+    static func fetchLists(named names: [Value], in lists: [EKCalendar]) throws -> [EKCalendar] {
+        let requested = try names.map { value in
+            guard case .string(let name) = value else {
+                throw ToolInputError("lists must contain only list names.")
+            }
+            return name
+        }
+        let titles = Set(lists.map { $0.title.lowercased() })
+        let missing = requested.filter { !titles.contains($0.lowercased()) }
+        guard missing.isEmpty else {
+            let quoted = missing.map { "\"\($0)\"" }.joined(separator: ", ")
+            throw ToolInputError(
+                "No reminder list named \(quoted). Use reminders_lists for the exact names."
+            )
+        }
+        let wanted = Set(requested.map { $0.lowercased() })
+        return lists.filter { wanted.contains($0.title.lowercased()) }
+    }
+
     /// The lists named by `list` or `list_id`, or nil for every list.
     private func listFilter(_ arguments: [String: Value]) throws -> [EKCalendar]? {
         switch (arguments["list"], arguments["list_id"]) {
@@ -1707,14 +1729,20 @@ final class RemindersService: Service {
         ])
     }
 
-    /// Local wall-clock text for a due date: a bare date for an all-day
-    /// reminder, date and time for a timed one.
-    private static func dueString(_ components: DateComponents) -> String? {
+    /// Text for a due date: a bare date for an all-day reminder, and for a
+    /// timed one the instant with this Mac's offset. A timed due keeps the
+    /// zone it was saved in, so its stored wall clock without an offset would
+    /// show the wrong time after a zone change, and the tools would read it
+    /// back in the Mac's zone.
+    static func dueString(_ components: DateComponents) -> String? {
         guard let year = components.year, let month = components.month, let day = components.day
         else { return nil }
-        let date = String(format: "%04d-%02d-%02d", year, month, day)
-        guard let hour = components.hour else { return date }
-        return date + String(format: "T%02d:%02d:00", hour, components.minute ?? 0)
+        guard components.hour != nil else {
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        guard let instant = RemindersQuery.Views.dueDate(of: components, calendar: localCalendar)
+        else { return nil }
+        return iso8601String(instant)
     }
 
     /// Every field the reminder tools expose, as plain JSON.
@@ -2559,6 +2587,16 @@ final class RemindersService: Service {
             }
         }
 
+        try Self.checkRecurrenceFields(
+            frequency: frequency,
+            daysOfTheWeek: daysOfTheWeek,
+            daysOfTheMonth: daysOfTheMonth,
+            monthsOfTheYear: monthsOfTheYear,
+            weeksOfTheYear: weeksOfTheYear,
+            daysOfTheYear: daysOfTheYear,
+            setPositions: setPositions
+        )
+
         return EKRecurrenceRule(
             recurrenceWith: frequency,
             interval: interval,
@@ -2570,6 +2608,55 @@ final class RemindersService: Service {
             setPositions: setPositions,
             end: end
         )
+    }
+
+    /// Rejects fields the frequency cannot use. Per EKRecurrenceRule.h,
+    /// EventKit ignores such fields, so the rule would repeat on a different
+    /// schedule than asked with no error; and an ordinal weekday in a weekly
+    /// rule raises an exception instead. An empty list counts as absent.
+    private static func checkRecurrenceFields(
+        frequency: EKRecurrenceFrequency,
+        daysOfTheWeek: [EKRecurrenceDayOfWeek]?,
+        daysOfTheMonth: [NSNumber]?,
+        monthsOfTheYear: [NSNumber]?,
+        weeksOfTheYear: [NSNumber]?,
+        daysOfTheYear: [NSNumber]?,
+        setPositions: [NSNumber]?
+    ) throws {
+        func present<T>(_ list: [T]?) -> Bool { !(list ?? []).isEmpty }
+        func reject(_ message: String) -> NSError {
+            NSError(domain: "RemindersError", code: 2, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        if present(daysOfTheWeek), frequency == .daily {
+            throw reject(
+                "Recurrence daysOfTheWeek needs a weekly, monthly, or yearly frequency; for weekdays only, use weekly."
+            )
+        }
+        if daysOfTheWeek?.contains(where: { $0.weekNumber != 0 }) == true,
+            frequency != .monthly, frequency != .yearly
+        {
+            throw reject(
+                "Ordinal weekdays such as \"first monday\" need a monthly or yearly frequency."
+            )
+        }
+        if present(daysOfTheMonth), frequency != .monthly {
+            throw reject("Recurrence daysOfTheMonth needs a monthly frequency.")
+        }
+        for (name, list) in [
+            ("monthsOfTheYear", monthsOfTheYear),
+            ("weeksOfTheYear", weeksOfTheYear),
+            ("daysOfTheYear", daysOfTheYear),
+        ] where present(list) && frequency != .yearly {
+            throw reject("Recurrence \(name) needs a yearly frequency.")
+        }
+        if present(setPositions),
+            !(present(daysOfTheWeek) || present(daysOfTheMonth) || present(monthsOfTheYear)
+                || present(weeksOfTheYear) || present(daysOfTheYear))
+        {
+            throw reject(
+                "Recurrence setPositions needs another list, such as daysOfTheWeek, to pick from."
+            )
+        }
     }
 
     /// The integer a JSON Schema "integer" accepts: an Int, or a double with
