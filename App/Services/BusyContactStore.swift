@@ -76,7 +76,8 @@ actor BusyContactStore {
 
     func get(_ args: [String: Value], photoOnly: Bool = false) async throws -> Value {
         try await authorize()
-        let includePhoto = photoOnly || args["includePhoto"]?.boolValue != false
+        // The photo can be hundreds of KB of base64, so the vCard embeds it only on request.
+        let includePhoto = photoOnly || args["includePhoto"]?.boolValue == true
         let link = try await resolve(args["id"], includePhoto: includePhoto)
         let current = try fetch(link)
         let bytes = includePhoto ? try photo(link, contact: current) : nil
