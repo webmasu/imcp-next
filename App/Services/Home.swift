@@ -195,14 +195,16 @@ actor HomeService: Service, HomeBackend {
                 connection = nil
                 await active.disconnect()
             }
-            try await activate()
             // A lost response does not prove that a write failed. Never duplicate a write.
+            // Decide before reconnecting, so a failed reconnect can't replace this warning
+            // with an error that says to retry. The next call reconnects anyway.
             guard tools.first(where: { $0.name == tool })?.annotations.readOnlyHint == true
             else {
                 throw HomeError(
                     "The iMCP Helper connection was lost. The write may have completed. Inspect the home before retrying."
                 )
             }
+            try await activate()
             guard let client else { throw HomeError("iMCP Helper could not reconnect.") }
             return try await forward(client, tool, input)
         }
