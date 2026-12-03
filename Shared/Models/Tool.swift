@@ -95,6 +95,24 @@ public struct Tool: Sendable {
     }
 }
 
+extension Tool {
+    /// The tool as `tools/list` returns it to clients.
+    /// A forwarded tool keeps the definition of the server it comes from.
+    func listing() throws -> MCP.Tool {
+        try definition
+    }
+
+    /// The tool's `tools/list` entry as pretty-printed JSON with sorted keys,
+    /// which Settings copies with "Copy Tool Definition".
+    ///
+    /// This encodes the same value as the server, with the server's options and line breaks added.
+    func definitionJSON() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(listing()), as: UTF8.self)
+    }
+}
+
 /// Information about the tool call in progress.
 public enum ToolCallContext {
     /// The client connection that made the call,

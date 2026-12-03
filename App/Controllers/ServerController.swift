@@ -468,7 +468,7 @@ final class ServerController: ObservableObject {
         disabledTools = tools
     }
 
-    /// Tells clients to list the tools again after a service's "Allow writes" setting
+    /// Tells clients to list the tools again after a service's "Allow tools that make changes" setting
     /// changed which of its tools it offers.
     func toolListChanged() {
         Task { await networkManager.updateServiceBindings(self.currentServiceBindings) }
@@ -697,7 +697,7 @@ final class ServerController: ObservableObject {
     private func sendClientConnectionNotification(clientName: String) {
         let content = UNMutableNotificationContent()
         content.title = "Client Connected"
-        content.body = "Client '\(clientName)' has connected to iMCP"
+        content.body = "“\(clientName)” connected to iMCP."
         content.threadIdentifier = "client-connection-\(clientName)"
 
         let request = UNNotificationRequest(
@@ -1449,7 +1449,7 @@ actor ServerNetworkManager {
                                 continue
                             }
                             log.debug("Adding tool: \(tool.name)")
-                            tools.append(try tool.definition)
+                            tools.append(try tool.listing())
                         }
                     }
                 }
@@ -1508,7 +1508,7 @@ actor ServerNetworkManager {
                         guard let tool = service.tools.first(where: { $0.name == params.name }) else { continue }
                         let arguments = params.arguments ?? [:]
                         // A tool forwarded from another MCP server returns its own result.
-                        // Its writes follow the service's Allow writes setting too.
+                        // Its writes follow the service's "Allow tools that make changes" setting too.
                         if let result = try await ToolCallContext.withCall(
                             connectionID: connectionID,
                             client: client,
