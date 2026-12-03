@@ -445,7 +445,9 @@ when it's off, iMCP keeps new calendars private until you turn them on.
 Use `mail_send` for immediate delivery or `mail_schedule` with an ISO 8601
 `scheduledTime` that includes a UTC offset. Each accepts a configured sender address,
 recipient arrays, a subject and a plain-text body. Each asks you to confirm in a window first
-(see [Allow tools that make changes](#allow-tools-that-make-changes)). Mail and Notes actions and
+(see [Allow tools that make changes](#allow-tools-that-make-changes)).
+So that the window can show every address, the To, Cc and Bcc lists must each fit in 600 characters,
+joined with commas; a longer list is refused before you are asked. Mail and Notes actions and
 detailed shortcut metadata can prompt for macOS Automation permission.
 
 The schedule is stored locally. iMCP checks due messages while running with the

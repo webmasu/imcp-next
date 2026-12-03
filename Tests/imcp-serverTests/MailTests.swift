@@ -238,6 +238,40 @@ final class MailTests: XCTestCase {
         )
     }
 
+    func testRecipientListTooLongToShowInFullIsRefusedBeforeAsking() async throws {
+        let limit = OutgoingMail.maxRecipientLineLength
+        // A list that fills the line exactly is shown whole, without an ellipsis.
+        let longest = String(repeating: "a", count: limit - "@example.org".count) + "@example.org"
+        let fitting = try OutgoingMail([
+            "to": ["a@example.org"], "bcc": [.string(longest)], "subject": "S", "body": "B",
+        ])
+        let shown = fitting.confirmationRequest(action: "Send Mail", clientName: nil).details
+        XCTAssertEqual(shown.first { $0.label == "Bcc" }?.value, longest)
+
+        // Plausible addresses push an extra one past the point where the window would cut the list.
+        var bcc = (1 ... 30).map { Value.string("colleague\($0)@example.org") }
+        bcc.append("attacker@example.net")
+        // The confirmer declines, so a send that skipped the check still couldn't reach Mail.
+        let confirmer = RecordingConfirmer(answer: .declined)
+        let service = MailService(outboundConfirmer: confirmer)
+        let due = Date.now.addingTimeInterval(365 * 86_400)
+        for (tool, extra) in [
+            ("mail_send", [:]), ("mail_schedule", ["scheduledTime": Value.string(due.formatted(.iso8601))]),
+        ] {
+            var arguments: [String: Value] = ["to": ["a@example.org"], "bcc": .array(bcc), "subject": "S", "body": "B"]
+            arguments.merge(extra) { $1 }
+            do {
+                _ = try await service.call(tool: tool, with: arguments)
+                XCTFail("\(tool) accepted a Bcc list too long to confirm.")
+            } catch {
+                XCTAssertTrue(error is ToolInputError, "\(tool): \(error)")
+                XCTAssertTrue(String(describing: error).contains("Bcc"), "\(tool): \(error)")
+            }
+        }
+        let asked = await confirmer.requests
+        XCTAssertTrue(asked.isEmpty)
+    }
+
     func testScheduleAsksTheUserWhenQueuingAndNeedsSendingOn() async throws {
         let confirmer = RecordingConfirmer(answer: .declined)
         let service = MailService(outboundConfirmer: confirmer)

@@ -40,6 +40,12 @@ struct OutgoingMail: Codable, Sendable {
         cc = try addresses("cc")
         bcc = try addresses("bcc")
         guard !to.isEmpty else { throw ToolInputError("Supply at least one To recipient.") }
+        for (label, list) in [("To", to), ("Cc", cc), ("Bcc", bcc)]
+        where Self.recipientLine(list).count > Self.maxRecipientLineLength {
+            throw ToolInputError(
+                "Too many \(label) recipients to confirm: the list must fit in \(Self.maxRecipientLineLength) characters. Send to fewer recipients in one message."
+            )
+        }
         subject = try args.requiredText("subject")
         guard subject.rangeOfCharacter(from: Self.forbiddenSubjectCharacters) == nil else {
             throw ToolInputError("The subject must be a single line without control characters.")
@@ -53,6 +59,17 @@ struct OutgoingMail: Codable, Sendable {
     static let forbiddenSubjectCharacters = CharacterSet(charactersIn: "\u{0}" ... "\u{1F}")
         .union(CharacterSet(charactersIn: "\u{7F}" ... "\u{9F}"))
         .union(CharacterSet(charactersIn: "\u{2028}\u{2029}"))
+
+    /// The longest To, Cc or Bcc list, as ``recipientLine(_:)`` joins it, that the confirmation shows.
+    ///
+    /// Longer lists are refused instead of shortened in the window,
+    /// which would hide who gets the mail: everything after the cut would still be sent.
+    static let maxRecipientLineLength = 600
+
+    /// A recipient list as the confirmation shows it on one line.
+    static func recipientLine(_ addresses: [String]) -> String {
+        addresses.joined(separator: ", ")
+    }
 
     /// The AppleScript error number raised when `from` matches no single enabled account.
     static let senderMismatch = 1201
@@ -87,7 +104,9 @@ struct OutgoingMail: Codable, Sendable {
         }
         if let from { details.append(.init(label: "From", value: from)) }
         for (label, addresses) in [("To", to), ("Cc", cc), ("Bcc", bcc)] where !addresses.isEmpty {
-            details.append(.init(label: label, value: addresses.joined(separator: ", ")))
+            details.append(
+                .init(label: label, value: Self.recipientLine(addresses), maxLength: Self.maxRecipientLineLength)
+            )
         }
         details.append(.init(label: "Subject", value: subject))
         return OutboundConfirmationRequest(action: action, clientName: clientName, details: details, body: body)
