@@ -9,6 +9,8 @@ private let defaultSearchRadius: CLLocationDistance = 5000  // Default 5km
 private let defaultSearchLimit: Int = 10
 private let defaultMapsSearchLimit: Int = 30
 private let defaultMapImageSize: CGSize = CGSize(width: 1024, height: 1024)
+/// The same limit as photos_get's maxDimension.
+private let maxMapImageDimension = 4096
 
 final class MapsService: NSObject, Service {
     static let shared = MapsService()
@@ -202,7 +204,7 @@ final class MapsService: NSObject, Service {
 
             let transportType: MKDirectionsTransportType
             switch arguments["transportType"]?.stringValue {
-            case "automobile":
+            case "automobile", nil:
                 transportType = .automobile
             case "cycling": transportType = .cycling
             case "walking":
@@ -412,11 +414,15 @@ final class MapsService: NSObject, Service {
                     ),
                     "width": .integer(
                         description: "Image width in pixels",
-                        default: .int(Int(defaultMapImageSize.width))
+                        default: .int(Int(defaultMapImageSize.width)),
+                        minimum: 1,
+                        maximum: maxMapImageDimension
                     ),
                     "height": .integer(
                         description: "Image height in pixels",
-                        default: .int(Int(defaultMapImageSize.height))
+                        default: .int(Int(defaultMapImageSize.height)),
+                        minimum: 1,
+                        maximum: maxMapImageDimension
                     ),
                     "mapType": .string(
                         description: "Map type",
@@ -476,6 +482,12 @@ final class MapsService: NSObject, Service {
             }
             let width = arguments["width"]?.intValue ?? Int(defaultMapImageSize.width)
             let height = arguments["height"]?.intValue ?? Int(defaultMapImageSize.height)
+            // The server doesn't check arguments against the schema, and the snapshot and its
+            // copies are held in full in the process that serves every client.
+            guard (1 ... maxMapImageDimension).contains(width), (1 ... maxMapImageDimension).contains(height)
+            else {
+                throw ToolInputError("width and height must be from 1 to \(maxMapImageDimension).")
+            }
             let mapTypeString = arguments["mapType"]?.stringValue ?? "standard"
 
             let options = MKMapSnapshotter.Options()
