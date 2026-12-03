@@ -6,6 +6,8 @@ import SwiftUI
 /// See `OutboundConfirmationRequest`. Only one window is on screen at a time.
 struct OutboundConfirmationView: View {
     let request: OutboundConfirmationRequest
+    /// Whether iMCP verified the client's name. See `ToolCallContext.clientNameIsVerified`.
+    var isClientVerified = false
     let onApprove: () -> Void
     let onDecline: () -> Void
 
@@ -23,8 +25,11 @@ struct OutboundConfirmationView: View {
                 .fontWeight(.semibold)
 
             Group {
-                if let clientName = request.clientName {
+                if let clientName = request.clientName, isClientVerified {
                     Text("\"\(clientName)\" wants to do this.")
+                } else if let clientName = request.clientName {
+                    // Any process can choose this name, so it must not read like a verified one.
+                    Text("An app that calls itself \"\(clientName)\" wants to do this. iMCP can’t verify which app it is.")
                 } else {
                     Text("An app connected to iMCP wants to do this.")
                 }
@@ -111,11 +116,13 @@ final class OutboundConfirmationWindowController: NSObject, NSWindowDelegate {
     /// Returns a closure that closes the window without an answer.
     func show(
         _ request: OutboundConfirmationRequest,
+        isClientVerified: Bool = false,
         onAnswer: @escaping (Bool) -> Void
     ) -> () -> Void {
         let id = UUID()
         let view = OutboundConfirmationView(
             request: request,
+            isClientVerified: isClientVerified,
             onApprove: { [weak self] in self?.answer(id, true) },
             onDecline: { [weak self] in self?.answer(id, false) }
         )
@@ -166,8 +173,15 @@ final class OutboundConfirmationWindowController: NSObject, NSWindowDelegate {
 /// Asks in a window on the Mac.
 struct MacOutboundConfirmer: OutboundConfirming {
     func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
-        await OutboundConfirmation.ask { onAnswer in
-            OutboundConfirmationWindowController.shared.show(request, onAnswer: onAnswer)
+        // The request's client name comes from the tool call in progress,
+        // so the call's context says whether iMCP verified it.
+        let isClientVerified = ToolCallContext.clientNameIsVerified
+        return await OutboundConfirmation.ask { onAnswer in
+            OutboundConfirmationWindowController.shared.show(
+                request,
+                isClientVerified: isClientVerified,
+                onAnswer: onAnswer
+            )
         }
     }
 }

@@ -245,6 +245,17 @@ final class ConnectionApprovalGateTests: XCTestCase {
 
         await connection.server.stop()
     }
+
+    /// An unverified client chooses its name,
+    /// so its tool calls get the name on one line, as the approval dialog shows names.
+    func testUnverifiedToolCallNamesAreSanitized() {
+        let unverified = ClientAdmission(verifiedIdentifier: nil)
+        XCTAssertEqual(
+            unverified.toolCallClient(reportedName: "Claude\nCode\u{202E}"),
+            ToolCallClient(name: "Claude Code", isVerified: false)
+        )
+        XCTAssertNil(unverified.toolCallClient(reportedName: nil).name)
+    }
 }
 
 private let initializeParameters: [String: Any] = [
