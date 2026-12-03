@@ -91,7 +91,7 @@ final class SocketTransportTests: XCTestCase {
         let chunk = Data(repeating: UInt8(ascii: "a"), count: 8 * 1024)
         let framer = LineFramer(maximumLength: SocketTransport.maximumMessageLength)
         let start = ContinuousClock.now
-        for _ in 0..<(length / chunk.count) {
+        for _ in 0 ..< (length / chunk.count) {
             XCTAssertEqual(try framer.append(chunk), [])
         }
         let messages = try framer.append(Data("\n{}\nb".utf8))

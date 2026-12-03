@@ -29,7 +29,12 @@ struct OutboundConfirmationView: View {
                     Text("\"\(clientName)\" wants to do this.")
                 } else if let clientName = request.clientName {
                     // Any process can choose this name, so it must not read like a verified one.
-                    Text("An app that calls itself \"\(clientName)\" wants to do this. iMCP can’t verify which app it is.")
+                    Text(
+                        """
+                        An app that calls itself "\(clientName)" wants to do this. \
+                        iMCP can’t verify which app it is.
+                        """
+                    )
                 } else {
                     Text("An app connected to iMCP wants to do this.")
                 }
