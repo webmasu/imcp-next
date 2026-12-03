@@ -11,6 +11,30 @@ enum ClaudeDesktopSettings {
         }
     }
 
+    /// The only file that Claude Desktop reads its MCP servers from.
+    static func defaultURL(home: URL = FileManager.userHomeDirectoryURL) -> URL {
+        home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+    }
+
+    /// Whether `url` is the file at `defaultURL(home:)`, after resolving symbolic links.
+    ///
+    /// Setup writes and bookmarks only that file: a copy anywhere else does nothing,
+    /// and a bookmark to it would be used on every later setup without asking.
+    static func isDefaultLocation(_ url: URL, home: URL = FileManager.userHomeDirectoryURL) -> Bool {
+        resolvedPath(url) == resolvedPath(defaultURL(home: home))
+    }
+
+    /// The path with symbolic links resolved.
+    /// `resolvingSymlinksInPath()` resolves nothing in the path of a missing file,
+    /// so for one that does not exist yet this resolves its folder.
+    private static func resolvedPath(_ url: URL) -> String {
+        if FileManager.default.fileExists(atPath: url.path) {
+            return url.resolvingSymlinksInPath().path
+        }
+        return url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).path
+    }
+
     /// Reads the selected destination after the setup and save panels have closed.
     ///
     /// iMCP trusts Claude Desktop by its code signature, so it writes no credential.

@@ -3,18 +3,25 @@ import Foundation
 import OSLog
 
 private let log = Logger.integration("claude-desktop")
-private let configPath = FileManager.userHomeDirectoryURL
-    .appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json").path
+private let defaultConfigURL = ClaudeDesktopSettings.defaultURL()
 private let configBookmarkKey = "me.mattt.iMCP.claudeConfigBookmark"
 
 enum ClaudeDesktop {
     enum Error: LocalizedError {
         case noLocationSelected
+        case settingsFolderMissing
+        case wrongLocation
 
         var errorDescription: String? {
             switch self {
             case .noLocationSelected:
                 return "No location selected to save config"
+            case .settingsFolderMissing:
+                return "Claude Desktop has not created its settings folder yet. "
+                    + "Open Claude Desktop once, then set up iMCP again."
+            case .wrongLocation:
+                return "Claude Desktop reads its servers only from \(defaultConfigURL.path), "
+                    + "so iMCP did not save its settings anywhere else. Choose that file to set up iMCP."
             }
         }
     }
@@ -22,17 +29,21 @@ enum ClaudeDesktop {
     @MainActor
     static func showConfigurationPanel() {
         do {
-            let bookmarkedURL = try? getSecurityScopedConfigURL()
-            let configURL = bookmarkedURL ?? URL(fileURLWithPath: configPath)
+            let bookmarkedURL = bookmarkedConfigURL()
+            let configURL = bookmarkedURL ?? defaultConfigURL
             let alert = NSAlert()
             alert.messageText = "Set Up iMCP Server"
+            // The command shows which copy of iMCP the client will start.
             alert.informativeText = """
                 This will set up the iMCP server in Claude Desktop. \
                 iMCP identifies Claude Desktop by its code signature.
 
                 Location: \(configURL.path)
+                Server command: \(ServerCommand.path)
 
-                Your existing server configurations won't be affected.
+                Your other servers won't be affected. \
+                An iMCP entry that is already there, including one from another copy of iMCP, \
+                will start this copy.
                 """
 
             alert.addButton(withTitle: "Set Up")
@@ -54,6 +65,9 @@ enum ClaudeDesktop {
             } else {
                 log.debug("User cancelled configuration update")
             }
+        } catch ClaudeDesktop.Error.noLocationSelected {
+            // Cancelling the panel is the person's choice, not an error.
+            log.debug("User cancelled the save panel")
         } catch {
             log.error("Error configuring Claude Desktop: \(error.localizedDescription)")
             let alert = NSAlert()
@@ -86,6 +100,21 @@ private func getSecurityScopedConfigURL() throws -> URL? {
     }
 
     log.debug("Successfully retrieved security-scoped URL: \(url.path)")
+    return url
+}
+
+/// The bookmarked configuration file, when it is Claude Desktop's own file.
+///
+/// Earlier versions bookmarked any location chosen in the save panel,
+/// and every later setup wrote there without asking.
+/// A bookmark to another file is removed, so that setup asks for the right one again.
+private func bookmarkedConfigURL() -> URL? {
+    guard let url = try? getSecurityScopedConfigURL() else { return nil }
+    guard ClaudeDesktopSettings.isDefaultLocation(url) else {
+        log.notice("Removing the bookmark to a file that Claude Desktop does not read: \(url.path)")
+        UserDefaults.standard.removeObject(forKey: configBookmarkKey)
+        return nil
+    }
     return url
 }
 
@@ -127,8 +156,19 @@ private func updateConfig(at url: URL, hasBookmark: Bool, write: (URL) throws ->
         }
     }
 
+    // A panel cannot open in a folder that does not exist yet,
+    // and a file saved anywhere else does nothing for Claude Desktop.
+    guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) else {
+        throw ClaudeDesktop.Error.settingsFolderMissing
+    }
+
     let savePanel = NSSavePanel()
-    savePanel.message = "Choose where to save the iMCP server settings."
+    // For an existing file, macOS asks whether to replace it, though iMCP only adds its server.
+    savePanel.message =
+        FileManager.default.fileExists(atPath: url.path)
+        ? "Click Set Up. When macOS asks whether to replace the file, click Replace: "
+            + "iMCP adds its server to the file and keeps your other servers."
+        : "Click Set Up to create the file that Claude Desktop reads."
     savePanel.prompt = "Set Up"
     savePanel.allowedContentTypes = [.json]
     savePanel.directoryURL = url.deletingLastPathComponent()
@@ -137,8 +177,12 @@ private func updateConfig(at url: URL, hasBookmark: Bool, write: (URL) throws ->
     savePanel.showsHiddenFiles = false
 
     guard savePanel.runModal() == .OK, let selectedURL = savePanel.url else {
-        log.error("No location selected to save configuration")
+        log.debug("No location selected to save configuration")
         throw ClaudeDesktop.Error.noLocationSelected
+    }
+    guard ClaudeDesktopSettings.isDefaultLocation(selectedURL) else {
+        log.error("Refusing to save the configuration to \(selectedURL.path)")
+        throw ClaudeDesktop.Error.wrongLocation
     }
 
     try save(to: selectedURL)

@@ -69,6 +69,33 @@ final class OnboardingGateTests: XCTestCase {
     }
 }
 
+final class OnboardingClientNameTests: XCTestCase {
+    func testClaudeDesktopNameMatchesOnlyClaudeDesktop() {
+        XCTAssertTrue(OnboardingClientName.isClaudeDesktop("claude-ai"))
+        XCTAssertFalse(OnboardingClientName.isChatGPT("claude-ai"))
+    }
+
+    func testClaudeCodeCountsAsOther() {
+        for name in ["claude-code", "Claude Code", "claude_code"] {
+            XCTAssertFalse(OnboardingClientName.isClaudeDesktop(name), name)
+            XCTAssertFalse(OnboardingClientName.isChatGPT(name), name)
+        }
+    }
+
+    func testCodexNamesCountAsChatGPT() {
+        // ChatGPT and the Codex CLI both report a Codex name and share ~/.codex/config.toml.
+        for name in ["codex-mcp-client", "ChatGPT"] {
+            XCTAssertTrue(OnboardingClientName.isChatGPT(name), name)
+            XCTAssertFalse(OnboardingClientName.isClaudeDesktop(name), name)
+        }
+    }
+
+    func testUnrelatedNameCountsAsOther() {
+        XCTAssertFalse(OnboardingClientName.isClaudeDesktop("cursor-vscode"))
+        XCTAssertFalse(OnboardingClientName.isChatGPT("cursor-vscode"))
+    }
+}
+
 final class OnboardingLookupTests: XCTestCase {
     func testFastResultWins() async {
         let value = await OnboardingLookup.result(within: .seconds(5)) { "here" }
