@@ -141,13 +141,19 @@ def main():
             raise ValueError("Request exceeds 64 KiB")
         raw = json.loads(line)
         folder = raw.get("files_folder")
-        if raw["method"].startswith("catalog."):
-            reply = imsg_operations.execute(raw["method"][8:], raw["params"], mode, host, command, exchange, capture,
-                                            folder, raw.get("catalog_sha256"))
+        method = raw["method"]
+        # "check:" runs only the checks and returns the parameters that imsg would get, so the app
+        # can show a send for approval first. A helper that predates it refuses the unknown method.
+        check_only = method.startswith("check:")
+        if check_only:
+            method = method[6:]
+        if method.startswith("catalog."):
+            reply = imsg_operations.execute(method[8:], raw["params"], mode, host, command, exchange, capture,
+                                            folder, raw.get("catalog_sha256"), check_only)
         else:
-            request = validate(raw)
+            request = validate({"method": method, "params": raw["params"]})
             request["params"] = imsg_operations.confine_files(request["params"], mode, folder)
-            reply = exchange(command(mode, host, request["method"]), request)
+            reply = {"result": request["params"]} if check_only else exchange(command(mode, host, method), request)
     except (TimeoutError, subprocess.TimeoutExpired):
         reply = {"error": {"message": "imsg timed out. For a send, check history before retrying."}}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

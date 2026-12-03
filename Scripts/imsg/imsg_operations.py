@@ -102,10 +102,15 @@ def cli_arguments(spec, params, fields):
 
 
 def validate(spec, params, fields):
-    if not isinstance(params, dict) or params.keys() - set(spec["fields"]):
+    if not isinstance(params, dict):
         raise ValueError("Unknown imsg parameter")
-    if set(spec.get("required", ())) - params.keys():
-        raise ValueError("Missing required imsg parameter")
+    # Name the fields: a tool's schema can't mark them required, since native_params may replace them.
+    unknown = sorted(params.keys() - set(spec["fields"]))
+    if unknown:
+        raise ValueError("Unknown imsg parameter: " + ", ".join(unknown))
+    missing = [key for key in spec.get("required", ()) if key not in params]
+    if missing:
+        raise ValueError("Missing required imsg parameter: " + ", ".join(missing))
     for key, val in params.items():
         kind = fields[key][0]
         valid = {"string": isinstance(val, str) and bool(val.strip()) and "\x00" not in val,
@@ -120,10 +125,20 @@ def validate(spec, params, fields):
         raise ValueError("Invalid page size")
 
 
-def invocation(rpc_argv, mode, args):
+# sshd sends no signal to a command without a terminal when the client goes away, and imsg watch
+# never reads its input, so over SSH it would run on after the observation window. The guard stops
+# it after $1 seconds and otherwise exits with its status, so an early error still reaches the app.
+WATCH_GUARD = ('t=$1; shift; "$@" & c=$!; (sleep "$t"; kill "$c") </dev/null >/dev/null 2>&1 & '
+               'w=$!; wait "$c"; s=$?; kill "$w" 2>/dev/null; exit "$s"')
+
+
+def invocation(rpc_argv, mode, args, deadline=None):
     if mode != "ssh":
         return rpc_argv[:-1] + args
-    return rpc_argv[:-1] + [shlex.join(["/usr/local/bin/imsg", *args])]
+    remote = ["/usr/local/bin/imsg", *args]
+    if deadline:
+        remote = ["/bin/sh", "-c", WATCH_GUARD, "sh", str(deadline), *remote]
+    return rpc_argv[:-1] + [shlex.join(remote)]
 
 
 def attachment(mode, target, path, command, capture):
@@ -150,7 +165,7 @@ def attachment(mode, target, path, command, capture):
     return {"result": {"path": str(output), "bytes": len(data)}}
 
 
-def execute(name, params, mode, target, command, exchange, capture, folder=None, digest=None):
+def execute(name, params, mode, target, command, exchange, capture, folder=None, digest=None, check_only=False):
     check_catalog(digest)
     definitions = catalog()
     spec = definitions["tools"].get(name)
@@ -166,12 +181,20 @@ def execute(name, params, mode, target, command, exchange, capture, folder=None,
     if native is not None:
         if not spec.get("rpc") or not isinstance(native, dict) or params:
             raise ValueError("Use native_params alone, with optional seconds for subscriptions")
-        if mode != "ssh" and (set(spec["fields"]) & set(FILE_FIELDS) or names_file(native)):
+        # A native method's own keys could name a file, so a tool that can send one
+        # takes only its typed fields here, whatever native_params holds.
+        if mode != "ssh" and set(spec["fields"]) & set(FILE_FIELDS):
+            raise ValueError("With imsg and imsg-vm, this tool takes only its typed fields, "
+                             "so the Messages folder setting can limit its files")
+        if mode != "ssh" and names_file(native):
             raise ValueError("Pass files through the typed fields, which the Messages folder setting limits")
         params, route = native, "rpc:" + spec["rpc"]
     else:
         validate(spec, params, definitions["fields"])
         params = confine_files(params, mode, folder)
+    if check_only:
+        # The app shows these to the person for approval, then sends the request again.
+        return {"result": params}
     if route == "attachment":
         return attachment(mode, target, params["path"], command, capture)
     # The wrapper authorizes each read again. Write commands use its standard imsg entry point.
@@ -202,8 +225,8 @@ def execute(name, params, mode, target, command, exchange, capture, folder=None,
         return {"result": {"events": events, "subscription": ack, "closed": True}}
     args = cli_arguments(spec, params, definitions["fields"])
     watching = route == "watch"
-    output = capture(invocation(base, mode, args), b"", timeout=seconds if watching else 60,
-                     window=watching)
+    output = capture(invocation(base, mode, args, seconds + 2 if watching else None), b"",
+                     timeout=seconds if watching else 60, window=watching)
     if not watching and output.strip():
         try:
             return {"result": json.loads(output)}

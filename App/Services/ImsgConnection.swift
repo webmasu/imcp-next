@@ -42,12 +42,35 @@ struct ImsgConnection {
         return "imsg \(version) · database ready · bridge \(bridgeReady ? "ready" : "offline")"
     }
 
-    func call(_ method: String, _ params: [String: Value], catalogDigest: String? = nil) async throws -> Value {
-        var request: [String: Value] = ["method": .string(method), "params": .object(params)]
+    /// Calls the helper. With `checkOnly`, the helper runs only its checks
+    /// and returns the parameters that imsg would get, without running imsg.
+    func call(
+        _ method: String,
+        _ params: [String: Value],
+        catalogDigest: String? = nil,
+        checkOnly: Bool = false
+    ) async throws -> Value {
+        try Self.checkInstalledHelper()
+        var request: [String: Value] = [
+            "method": .string((checkOnly ? "check:" : "") + method), "params": .object(params),
+        ]
         if let catalogDigest { request["catalog_sha256"] = .string(catalogDigest) }
         if let folder = UserDefaults.standard.string(forKey: Self.filesFolderKey), !folder.isEmpty {
             request["files_folder"] = .string(folder)
         }
         return try await LocalScript.call("imcp-imsg", arguments: [mode.rawValue, target], request: .object(request))
+    }
+
+    /// Throws unless the installed helper is the one this build expects, before it can run.
+    /// Every call checks, so Test Connection and the basic tools catch an outdated helper too.
+    private static func checkInstalledHelper() throws {
+        guard let files = ImsgToolCatalog.helperFiles,
+            LocalScript.changedFiles(files, in: try LocalScript.directory()).isEmpty
+        else {
+            throw LocalScriptError(
+                message:
+                    "The imsg helper isn't installed or doesn't match this iMCP build. Run Scripts/install-imsg-connection.sh."
+            )
+        }
     }
 }
