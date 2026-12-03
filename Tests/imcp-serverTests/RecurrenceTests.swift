@@ -30,6 +30,72 @@ final class RecurrenceTests: XCTestCase {
             ])
         )
     }
+    /// EventKit ignores fields the frequency cannot use (and raises on an
+    /// ordinal weekday in a weekly rule), so they are rejected before a rule
+    /// is built.
+    func testRecurrenceFieldsMustFitTheFrequency() throws {
+        let rejected: [[String: Value]] = [
+            ["frequency": "weekly", "daysOfTheWeek": ["first monday"]],
+            ["frequency": "weekly", "daysOfTheMonth": [1, 15]],
+            ["frequency": "daily", "daysOfTheWeek": ["monday"]],
+            ["frequency": "monthly", "monthsOfTheYear": ["june"]],
+            ["frequency": "monthly", "weeksOfTheYear": [10]],
+            ["frequency": "weekly", "daysOfTheYear": [100]],
+            ["frequency": "yearly", "daysOfTheMonth": [15]],
+            ["frequency": "monthly", "setPositions": [-1]],
+        ]
+        for config in rejected {
+            XCTAssertThrowsError(try RemindersService.recurrenceRule(from: config), "\(config)")
+        }
+
+        let accepted: [[String: Value]] = [
+            ["frequency": "monthly", "daysOfTheWeek": ["last friday"]],
+            ["frequency": "weekly", "daysOfTheWeek": ["monday", "wednesday"]],
+            ["frequency": "yearly", "monthsOfTheYear": ["may"], "daysOfTheWeek": ["second sunday"]],
+            ["frequency": "monthly", "daysOfTheWeek": ["monday", "friday"], "setPositions": [-1]],
+            // An empty list is the same as leaving the field out.
+            ["frequency": "daily", "daysOfTheMonth": [], "setPositions": []],
+        ]
+        for config in accepted {
+            XCTAssertNoThrow(try RemindersService.recurrenceRule(from: config), "\(config)")
+        }
+    }
+
+    /// A misspelled list name must not leave an empty filter, which EventKit
+    /// can read as every list.
+    func testFetchListsRejectsNamesThatMatchNoList() throws {
+        let store = EKEventStore()
+        let lists = ["Groceries", "Work"].map { title in
+            let list = EKCalendar(for: .reminder, eventStore: store)
+            list.title = title
+            return list
+        }
+        let matched = try RemindersService.fetchLists(named: ["groceries"], in: lists)
+        XCTAssertEqual(matched.map(\.title), ["Groceries"])
+        XCTAssertThrowsError(try RemindersService.fetchLists(named: ["Grocery"], in: lists))
+        XCTAssertThrowsError(try RemindersService.fetchLists(named: ["Work", "Grocery"], in: lists))
+        XCTAssertThrowsError(try RemindersService.fetchLists(named: [.int(1)], in: lists))
+    }
+
+    /// A timed due keeps the zone it was saved in, so its text carries an
+    /// offset that places the same instant; an all-day due stays a bare date.
+    func testDueTextKeepsTheInstantOfTheStoredZone() throws {
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        var timed = DateComponents(year: 2026, month: 12, day: 10, hour: 9, minute: 0, second: 30)
+        timed.calendar = tokyo
+        timed.timeZone = tokyo.timeZone
+        let text = try XCTUnwrap(RemindersService.dueString(timed))
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // 09:00:30 in Tokyo (UTC+9) is 00:00:30Z.
+        XCTAssertEqual(parser.date(from: text), Date(timeIntervalSince1970: 1_796_860_830))
+
+        var allDay = DateComponents(year: 2026, month: 12, day: 10)
+        allDay.calendar = tokyo
+        XCTAssertEqual(RemindersService.dueString(allDay), "2026-12-10")
+    }
+
     func testListDeletionRequiresKnownEmptyListWithoutConfirmation() throws {
         XCTAssertThrowsError(try RemindersService.checkUnconfirmedDeletion(count: nil, listName: "Fixture"))
         XCTAssertThrowsError(try RemindersService.checkUnconfirmedDeletion(count: 1, listName: "Fixture"))

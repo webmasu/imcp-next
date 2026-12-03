@@ -414,6 +414,11 @@ remove the client in "Settings" > "Clients" and trust it again.
 `events_create` and `events_update` accept the same `recurrence` object as Reminders.
 For the first Monday of each month, use
 `{"frequency":"monthly","daysOfTheWeek":["first monday"]}`.
+`daysOfTheWeek` works in weekly, monthly and yearly rules, and ordinal weekdays only in monthly and yearly ones.
+`daysOfTheMonth` needs a monthly rule, and `monthsOfTheYear`, `weeksOfTheYear` and `daysOfTheYear` need a yearly rule.
+EventKit ignores these fields in other rules, so iMCP returns an error instead.
+`events_create` uses your default calendar when `calendar` is omitted;
+a name that matches no calendar is an error.
 To replace a series rule from a particular occurrence, pass its start time and
 `"span":"futureEvents"`. Set `recurrence` to `null` to stop repeating.
 Reminder list creation, renaming and `reminders_lists_update` accept `color` as a color name or `#RRGGBB`.

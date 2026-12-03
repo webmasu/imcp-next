@@ -256,7 +256,8 @@ final class CalendarService: Service {
                             "End date or date-time. An explicit offset takes precedence over timeZone."
                     ),
                     "calendar": .string(
-                        description: "Calendar to use (uses default if not specified)"
+                        description:
+                            "Calendar to use, matched by title. Omit to use the default calendar; a name that matches no calendar is an error."
                     ),
                     "location": .string(),
                     "notes": .string(),
@@ -444,15 +445,37 @@ final class CalendarService: Service {
                 event.endDate = endDate
             }
 
-            // Set calendar
+            // Set calendar. The default applies only when no name is given: a
+            // misspelled name must not quietly put the event in the default
+            // calendar, which other people may see. Editability joins the
+            // match so a read-only calendar with the same title is skipped.
             var targetCalendar = self.eventStore.defaultCalendarForNewEvents
-            if case .string(let calendarName) = arguments["calendar"] {
-                if let matchingCalendar = try self.calendarSelectionStore.selection.resolve(
+            switch arguments["calendar"] {
+            case nil, .null: break
+            case .string(let calendarName):
+                let matches = try self.calendarSelectionStore.selection.resolve(
                     names: [calendarName],
                     in: self.eventStore.calendars(for: .event)
-                ).first {
-                    targetCalendar = matchingCalendar
+                )
+                guard let matchingCalendar = matches.first(where: { $0.allowsContentModifications })
+                else {
+                    throw NSError(
+                        domain: "CalendarError",
+                        code: 2,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: matches.isEmpty
+                                ? "No calendar named \"\(calendarName)\""
+                                : "Calendar \"\(calendarName)\" does not allow modifications"
+                        ]
+                    )
                 }
+                targetCalendar = matchingCalendar
+            default:
+                throw NSError(
+                    domain: "CalendarError",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Calendar must be a string."]
+                )
             }
             if let targetCalendar {
                 try self.calendarSelectionStore.selection.require(targetCalendar)
@@ -688,6 +711,21 @@ final class CalendarService: Service {
             // event that is actually removed.
             if let calendar = event.calendar {
                 try self.calendarSelectionStore.selection.require(calendar)
+            }
+
+            // Refuse a read-only calendar (a subscribed one, say) before
+            // EventKit is asked to remove anything, as events_update does: a
+            // removal that fails on commit could stay pending in the shared
+            // store until the next save commits it.
+            guard event.calendar?.allowsContentModifications != false else {
+                throw NSError(
+                    domain: "CalendarError",
+                    code: 2,
+                    userInfo: [
+                        NSLocalizedDescriptionKey:
+                            "Calendar \"\(event.calendar?.title ?? "")\" does not allow modifications"
+                    ]
+                )
             }
 
             try self.eventStore.remove(event, span: span, commit: true)
