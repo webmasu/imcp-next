@@ -15,8 +15,16 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
         return manager
     }()
     private var latestLocation: CLLocation?
+    /// Whether the updates that `init` started still run.
+    /// While they do, the latest fix is current; on-demand fetches leave them running.
+    private var isTracking = false
+    /// On-demand fetches in progress; the last one to finish stops the updates they started.
+    @MainActor private var activeFetches = 0
     @MainActor private var authorizationTask: Task<Void, Error>?
     @MainActor private var authorizationContinuation: CheckedContinuation<Void, Error>?
+
+    /// How old a fix can be and still count as the current location when the updates from `init` don't run.
+    private static let maximumLocationAge: TimeInterval = 120
 
     static let shared = LocationService()
 
@@ -30,6 +38,7 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
         if isAuthorized && CLLocationManager.locationServicesEnabled() {
             log.debug("Starting location updates with existing authorization...")
             locationManager.startUpdatingLocation()
+            isTracking = true
         }
     }
 
@@ -70,16 +79,7 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
     func currentPlace() async throws -> CurrentPlace {
         try await activate()
 
-        if latestLocation == nil {
-            locationManager.startUpdatingLocation()
-            // Stop the updates on every exit, including cancellation.
-            defer { locationManager.stopUpdatingLocation() }
-            while latestLocation == nil {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
-
-        guard let location = latestLocation else {
+        guard let location = try await currentLocation(timeout: nil) else {
             throw NSError(
                 domain: "LocationServiceError",
                 code: 2,
@@ -106,6 +106,46 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
             region: placemark.administrativeArea ?? "",
             coordinate: location.coordinate
         )
+    }
+
+    /// The current location: the latest fix if it is current, or else a new fix.
+    ///
+    /// Waits up to `timeout` for a new fix, or until cancelled when `timeout` is nil,
+    /// and returns nil if none arrives in time.
+    /// Delegate callbacks arrive on the main thread, so this runs there too.
+    @MainActor
+    private func currentLocation(
+        timeout: Duration?,
+        accuracy: CLLocationAccuracy? = nil
+    ) async throws -> CLLocation? {
+        if let location = latestLocation, isCurrent(location) { return location }
+
+        if let accuracy { locationManager.desiredAccuracy = accuracy }
+        activeFetches += 1
+        locationManager.startUpdatingLocation()
+        // Stop the updates on every exit, including cancellation,
+        // but leave running the ones that `init` started and other fetches still need.
+        defer {
+            activeFetches -= 1
+            if activeFetches == 0, !isTracking { locationManager.stopUpdatingLocation() }
+        }
+
+        let clock = ContinuousClock()
+        let deadline = timeout.map { clock.now + $0 }
+        while true {
+            if let location = latestLocation, isCurrent(location) { return location }
+            if let deadline, clock.now >= deadline { return nil }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Whether a fix stands for the current location.
+    /// While the updates from `init` run, the latest fix is the newest that Core Location has,
+    /// however old, because a Mac that stays put may get no new fixes.
+    /// Without them, an old fix may be from another place.
+    @MainActor
+    private func isCurrent(_ location: CLLocation) -> Bool {
+        isTracking || Date().timeIntervalSince(location.timestamp) < Self.maximumLocationAge
     }
 
     @MainActor
@@ -181,64 +221,19 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
         ) { _ in
             try await self.activate()
 
-            return try await withCheckedThrowingContinuation {
-                (continuation: CheckedContinuation<GeoCoordinates, Error>) in
-                Task {
-                    // If we already have a recent location, use it
-                    if let location = self.latestLocation {
-                        continuation.resume(
-                            returning: GeoCoordinates(location)
-                        )
-                        return
-                    }
-
-                    // Otherwise, request a new location update
-                    self.locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-                    self.locationManager.startUpdatingLocation()
-
-                    // Modern timeout pattern using task group
-                    let location = await withTaskGroup(of: CLLocation?.self) { group in
-                        // Start location monitoring task
-                        group.addTask {
-                            while self.latestLocation == nil {
-                                try? await Task.sleep(nanoseconds: 100_000_000)
-                                if Task.isCancelled { return nil }
-                            }
-                            return self.latestLocation
-                        }
-
-                        // Start timeout task
-                        group.addTask {
-                            try? await Task.sleep(nanoseconds: 10_000_000_000)  // 10 seconds
-                            return nil
-                        }
-
-                        // Return first non-nil result or nil if timeout
-                        for await result in group {
-                            group.cancelAll()
-                            return result
-                        }
-
-                        return nil
-                    }
-
-                    self.locationManager.stopUpdatingLocation()
-
-                    if let location = location {
-                        continuation.resume(
-                            returning: GeoCoordinates(location)
-                        )
-                    } else {
-                        continuation.resume(
-                            throwing: NSError(
-                                domain: "LocationServiceError",
-                                code: 2,
-                                userInfo: [NSLocalizedDescriptionKey: "Failed to get location"]
-                            )
-                        )
-                    }
-                }
+            guard
+                let location = try await self.currentLocation(
+                    timeout: .seconds(10),
+                    accuracy: kCLLocationAccuracyHundredMeters
+                )
+            else {
+                throw NSError(
+                    domain: "LocationServiceError",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to get location"]
+                )
             }
+            return GeoCoordinates(location)
         }
 
         Tool(
@@ -448,6 +443,12 @@ final class LocationService: NSObject, Service, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         log.error("Location manager failed with error: \(error.localizedDescription)")
+    }
+
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        // Paused updates don't resume on their own, so the latest fix may stop being current.
+        // Fetches then start the updates again.
+        isTracking = false
     }
 
     func locationManager(
