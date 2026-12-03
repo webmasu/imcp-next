@@ -6,7 +6,7 @@ extension NotesService {
         Tool(
             name: "notes_update",
             description:
-                "Replace the entire HTML body, including its title. Locked notes and notes containing attachments or tables cannot be replaced.",
+                "Replace the entire HTML body, including its title. Locked notes, and notes with attachments, tables, tags, mentions, checklists or links, cannot be replaced.",
             inputSchema: .object(
                 properties: ["id": .string(), "html": .string()],
                 required: ["id", "html"],
@@ -30,6 +30,11 @@ extension NotesService {
                         })
                     else {
                         throw ToolInputError("This note contains an embedded item.")
+                    }
+                    // Scripting can't write a checklist or a link's address back,
+                    // so the new body would silently lose them.
+                    guard NoteTraits(content: content).features.isDisjoint(with: [.checklist, .link]) else {
+                        throw ToolInputError("This note has a checklist or links, which replacing its body would drop.")
                     }
                 }
             }
