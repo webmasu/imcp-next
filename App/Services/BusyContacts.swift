@@ -17,7 +17,10 @@ final class BusyContactsService: Service {
                 "Read cards from BusyContacts on this Mac. Search card fields, tags, notes or the BusyContacts search index, or omit query to list every address book's cards. Use nextAfter as after with the same query to continue.",
             inputSchema: .object(
                 properties: [
-                    "query": .string(description: "Case-insensitive substring"),
+                    "query": .string(
+                        description:
+                            "Case-insensitive substring. A full phone number also matches in national or international form."
+                    ),
                     "field": .string(enum: [
                         "all", "name", "email", "phone", "tag", "note", "fieldValue", "organization", "jobTitle",
                         "address", "url", "addressBook",

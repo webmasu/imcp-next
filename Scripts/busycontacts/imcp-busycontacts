@@ -68,6 +68,18 @@ def fold(text):
     return unicodedata.normalize("NFC", text).casefold()
 
 
+def same_number(number, phone):
+    if number in "".join(c for c in phone if c.isdecimal()):
+        return True
+    # Cards mix national (070…) and international (+46 70…, 0046 70…) forms. Dropping leading
+    # zeros removes the trunk and "00" prefixes, so a full number matches on its trailing digits.
+    # "+46 (0)70…" writes the trunk zero that international dialing leaves out.
+    # Seven digits is the shortest national number without its trunk zero (08-123 456).
+    a = "".join(c for c in phone.replace("(0)", "") if c.isdecimal()).lstrip("0")
+    b = number.lstrip("0")
+    return len(a) >= 7 and len(b) >= 7 and (a.endswith(b) or b.endswith(a))
+
+
 def tag_names(blob):
     tags = archived_value(blob)
     if tags is None:
@@ -148,7 +160,7 @@ def page(db, params):
                       if field == "all" else fields[field])
             if not any(needle in fold(v) for v in values):
                 if field not in ("all", "phone") or not number or not any(
-                    number in "".join(c for c in phone if c.isdecimal()) for phone in item["phones"]
+                    same_number(number, phone) for phone in item["phones"]
                 ):
                     continue
         if len(contacts) == limit:

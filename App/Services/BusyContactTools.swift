@@ -4,11 +4,11 @@ enum BusyContactTools {
     static let get = Tool(
         name: "busycontacts_get",
         description:
-            "Read a full vCard and its revision from a BusyContacts card in a shared macOS address book. Includes an embedded contact photo by default.",
+            "Read a full vCard and its revision from a BusyContacts card in a shared macOS address book. Set includePhoto=true to embed the photo, or use busycontacts_photo to read it as an image.",
         inputSchema: .object(
             properties: [
                 "id": .integer(description: "Card ID from busycontacts_list", minimum: 1),
-                "includePhoto": .boolean(description: "Include the original photo in the vCard", default: .bool(true)),
+                "includePhoto": .boolean(description: "Embed the original photo in the vCard", default: .bool(false)),
             ],
             required: ["id"],
             additionalProperties: false
