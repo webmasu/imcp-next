@@ -147,9 +147,7 @@ actor MailSchedule {
         else {
             return false
         }
-        guard let data = defaults.data(forKey: "disabledTools") else { return true }
-        guard let disabled = try? JSONDecoder().decode(Set<String>.self, from: data) else { return false }
-        return disabled.isDisjoint(with: ["mail_send", "mail_schedule"])
+        return ToolSettings.load(offByDefault: [], defaults: defaults).isDisjoint(with: ["mail_send", "mail_schedule"])
     }
 
     func deliverNext(now: Date = .now, send: @Sendable (OutgoingMail) async throws -> Void = { try await $0.send() })

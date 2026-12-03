@@ -14,6 +14,11 @@ protocol Service {
     /// A service whose write tools are new turns this off.
     /// See `ServiceWrites`.
     var writesEnabledByDefault: Bool { get }
+
+    /// Write tools that stay off, even while the service allows changes,
+    /// until the person turns each one on: tools that delete or remove something.
+    /// See `ToolSettings`.
+    var toolsOffByDefault: Set<String> { get }
 }
 
 extension Service {
@@ -26,6 +31,8 @@ extension Service {
     func activate() async throws {}
 
     var writesEnabledByDefault: Bool { true }
+
+    var toolsOffByDefault: Set<String> { [] }
 
     func call(
         tool name: String,

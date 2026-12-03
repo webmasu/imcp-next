@@ -4,7 +4,6 @@ import JSONSchema
 import OrderedCollections
 
 enum ImsgToolCatalog {
-    static let changesKey = "imsgAllowAdvancedChanges"
 
     private struct Operation: Decodable {
         let read: Bool
@@ -28,11 +27,21 @@ enum ImsgToolCatalog {
     /// so a helper left from another build reports that it needs installing again.
     static let digest: String? = data.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
 
+    /// The catalog's tools that change Messages.
+    static var changeToolNames: Set<String> {
+        Set(catalog?.tools.filter { !$0.value.read }.keys.map { "messages_" + $0 } ?? [])
+    }
+
+    /// The catalog's tools that delete or remove, which start off (see `MessageService.toolsOffByDefault`).
+    static let removalToolNames: Set<String> = [
+        "messages_chat_delete", "messages_delete_message", "messages_unsend",
+        "messages_chat_leave", "messages_chat_remove_member",
+    ]
+
     static var tools: [Tool] {
         guard let catalog else { return [] }
-        let changes = UserDefaults.standard.bool(forKey: changesKey)
         return catalog.tools.keys.sorted().compactMap { key -> Tool? in
-            guard let operation = catalog.tools[key], operation.read || changes else { return nil }
+            guard let operation = catalog.tools[key] else { return nil }
             var properties = OrderedDictionary<String, JSONSchema>()
             for field in operation.fields {
                 guard let info = catalog.fields[field], info.count == 2 else { return nil }
@@ -68,10 +77,7 @@ enum ImsgToolCatalog {
                     openWorldHint: !operation.read
                 )
             ) { args in
-                guard operation.read || UserDefaults.standard.bool(forKey: changesKey) else {
-                    throw LocalScriptError(message: "Enable Advanced Sends and Changes in Settings > Messages.")
-                }
-                return try await ImsgConnection.current.call("catalog." + key, args, catalogDigest: digest)
+                try await ImsgConnection.current.call("catalog." + key, args, catalogDigest: digest)
             }
         }
     }

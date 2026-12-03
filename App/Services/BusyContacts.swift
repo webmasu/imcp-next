@@ -4,10 +4,11 @@ import JSONSchema
 final class BusyContactsService: Service {
     static let shared = BusyContactsService()
     static let createToolName = "busycontacts_create"
-    static let createEnabledKey = "busyContactsCreateEnabled"
 
     static let updateToolName = "busycontacts_update"
-    static let updateEnabledKey = "busyContactsUpdateEnabled"
+
+    /// BusyContacts' write tools are new in iMCP Next, so they start off.
+    var writesEnabledByDefault: Bool { false }
 
     var tools: [Tool] {
         Tool(
@@ -97,9 +98,7 @@ final class BusyContactsService: Service {
 
     @MainActor
     private static func createContact(_ input: String) async throws -> Value {
-        guard UserDefaults.standard.bool(forKey: createEnabledKey) else {
-            throw LocalScriptError(message: "Enable Create Contacts in Settings > BusyContacts.")
-        }
+        try ToolSettings.checkWrite(createToolName, of: shared)
         let unreserved = CharacterSet(
             charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
         )

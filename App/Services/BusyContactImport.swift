@@ -22,9 +22,7 @@ enum BusyContactImport {
 
     @MainActor
     static func open(_ value: Value) async throws -> Value {
-        guard UserDefaults.standard.bool(forKey: BusyContactsService.createEnabledKey) else {
-            throw LocalScriptError(message: "Enable Create Contacts in Settings > BusyContacts.")
-        }
+        try ToolSettings.checkWrite(BusyContactsService.createToolName, of: BusyContactsService.shared)
         let data = try ContactVCard.dataForImport(value)
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.busymac.busycontacts") else {
             throw LocalScriptError(message: "BusyContacts is not installed on this Mac.")

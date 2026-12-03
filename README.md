@@ -33,7 +33,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/contacts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Contacts</strong></td>
-    <td>Search, create and edit Apple contacts. Inspect linked cards by account and delete an individual source card.</td>
+    <td>Search, create and edit Apple contacts. Inspect linked cards by account and delete an individual source card; deleting starts off until you turn on <code>contacts_delete</code> in Settings.</td>
   </tr>
   <tr>
     <th width="48">
@@ -1026,11 +1026,11 @@ In **Settings > Messages**, select a connection, click **Test Connection**, then
 | `messages_chats` | `chats.list` | Find a numeric chat ID. Optionally list only unread conversations. |
 | `messages_history` | `messages.history` | Read one chat. Optional filters cover participants and dates. Set `attachments` to include metadata and paths on the selected Mac. |
 | `messages_search` | `messages.search` | Search across conversations by text. |
-| `messages_send` | `send` | Send text, a file or both to one recipient or existing chat. Enable **Send Text and Attachments** under Messages. |
+| `messages_send` | `send` | Send text, a file or both to one recipient or existing chat. Turn on **Allow tools that make changes** under Messages. |
 
 Use `messages_capabilities` to check the connected imsg version and its currently usable RPC methods. The operation catalog covers imsg 0.21.1 including accounts, groups, scheduled messages, statistics, read receipts, typing, polls, reactions, edits, stickers, multipart sends, contact sharing and group membership. Each tool with a native RPC equivalent also accepts its exact `native_params` object in place of the CLI fields. Use `messages_after` for resumable catch-up and `messages_watch` or `messages_events` for a bounded 1–30 second observation. Bridge availability depends on the selected Mac. Installation and bridge administration are local operations.
 
-The **Allow Advanced Sends and Changes in Messages** setting enables the additional mutating tools. Individual tools can then be turned off. A lost connection can follow a committed change. Read back the message or chat before retrying.
+**Allow tools that make changes** under Messages starts off. It enables sending and the additional mutating tools. Tools that delete or remove (deleting chats and messages, unsending, leaving groups and removing members) stay off until you turn each one on, and any tool can be turned off. A lost connection can follow a committed change. Read back the message or chat before retrying.
 
 To retrieve an image or document, call `messages_history` with `attachments: true`, then pass its `original_path` to `messages_attachment`. The tool copies a downloaded regular file up to 64 MiB into a private temporary folder on the host and returns its path. A later export removes copies older than a day. Remote export requires /usr/bin/python3 on the Messages Mac. Sending with imsg-vm accepts a host path through the wrapper's shared-folder staging. Plain SSH sends use paths on the remote Mac.
 
@@ -1046,9 +1046,9 @@ requires BusyCal 2026.4.7 beta or later for sub-tasks, bulk reads and overlap se
 
 The existing iMCP connection advertises the vendor’s tools with a `busycal_`
 prefix. Start with `busycal_list_calendars`. Calendar and task searches,
-availability, and selected items are available by default. Turn on **Allow Changes
-in BusyCal** to expose creation, updates, moves and deletion. Individual tools
-can also be switched off. Clients with a tool allowlist need the corresponding
+availability, and selected items are available by default. Turn on **Allow tools
+that make changes** under BusyCal to expose creation, updates, moves and deletion.
+Individual tools can also be switched off. Clients with a tool allowlist need the corresponding
 prefixed names. BusyCal remains responsible for calendar permissions and syncing.
 [BusyMac’s MCP guide](https://www.busymac.com/docs/busycal/70624-mcp/) · [Vendor release and license](https://github.com/BeehiveInnovations/busycal-mcpb)
 
@@ -1058,7 +1058,7 @@ Run `Scripts/install-contactsjournal.sh`, then enable **Contacts Journal CRM** i
 
 ### BusyContacts
 
-Run `Scripts/install-busycontacts.sh` on the host Mac, then turn on **Settings > BusyContacts** in iMCP Next. Approve macOS access to BusyContacts app data when prompted. The **Create Contacts** and **Update Contacts** switches are independent and both default to off.
+Run `Scripts/install-busycontacts.sh` on the host Mac, then turn on **Settings > BusyContacts** in iMCP Next. Approve macOS access to BusyContacts app data when prompted. `busycontacts_create` and `busycontacts_update` need **Allow tools that make changes** under BusyContacts, which starts off; each can then be turned off on its own.
 
 | Tool | Use |
 | --- | --- |

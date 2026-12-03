@@ -359,7 +359,6 @@ final class ServerController: ObservableObject {
     private var credentialSessions = CredentialSessions()
 
     // MARK: - AppStorage for Disabled Tools
-    @AppStorage("disabledTools") private var disabledToolsData = Data()
     private var disabledToolsGeneration = 0
 
     // MARK: - Remote Access
@@ -474,30 +473,17 @@ final class ServerController: ObservableObject {
     }
 
     // MARK: - Disabled Tools Management
-    @AppStorage("imsgSendEnabled") private var imsgSendEnabled = false
 
-    @AppStorage(BusyContactsService.createEnabledKey) private var busyContactsCreateEnabled = false
-
-    @AppStorage(BusyContactsService.updateEnabledKey) private var busyContactsUpdateEnabled = false
-
-    @AppStorage(ContactsService.deleteEnabledKey) private var contactsDeleteEnabled = false
+    /// The tools of every service that start off until the person turns them on.
+    static let toolsOffByDefault: Set<String> = ServiceRegistry.services.reduce(into: []) {
+        $0.formUnion($1.toolsOffByDefault)
+    }
 
     var disabledTools: Set<String> {
-        get {
-            var tools = (try? JSONDecoder().decode(Set<String>.self, from: disabledToolsData)) ?? []
-            if !imsgSendEnabled { tools.insert("messages_send") }
-            if !busyContactsCreateEnabled { tools.insert(BusyContactsService.createToolName) }
-            if !busyContactsUpdateEnabled { tools.insert(BusyContactsService.updateToolName) }
-            if !contactsDeleteEnabled { tools.insert(ContactsService.deleteToolName) }
-            return tools
-        }
+        get { ToolSettings.load(offByDefault: Self.toolsOffByDefault) }
         set {
             objectWillChange.send()
-            imsgSendEnabled = !newValue.contains("messages_send")
-            busyContactsCreateEnabled = !newValue.contains(BusyContactsService.createToolName)
-            busyContactsUpdateEnabled = !newValue.contains(BusyContactsService.updateToolName)
-            contactsDeleteEnabled = !newValue.contains(ContactsService.deleteToolName)
-            disabledToolsData = (try? JSONEncoder().encode(newValue)) ?? Data()
+            ToolSettings.save(newValue, offByDefault: Self.toolsOffByDefault)
             disabledToolsGeneration += 1
             let generation = disabledToolsGeneration
             Task { await networkManager.updateDisabledTools(newValue, generation: generation) }
@@ -822,6 +808,11 @@ final class ServerController: ObservableObject {
     init() {
         // No client can still read the image files that an earlier launch wrote.
         PhotosService.removeAllReferenceFiles()
+        // Carry earlier per-service switches over to "Allow tools that make changes".
+        WriteSettingsMigration.run(
+            messagesChangeTools: ImsgToolCatalog.changeToolNames,
+            offByDefault: Self.toolsOffByDefault
+        )
 
         Task { [self] in
             // Initialize bindings from AppStorage before the server starts.

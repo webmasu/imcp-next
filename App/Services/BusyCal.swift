@@ -6,7 +6,6 @@ import os
 /// beside the executable. Loading the catalog never launches BusyCal or opens a calendar.
 final class BusyCalService: Service, Sendable {
     static let shared = BusyCalService()
-    static let writesKey = "busyCalAllowChanges"
     private let catalog = OSAllocatedUnfairLock<[Tool]?>(initialState: nil)
 
     var isInstalled: Bool { !installedTools.isEmpty }
@@ -21,9 +20,8 @@ final class BusyCalService: Service, Sendable {
             else { return [] }
             let tools = upstream.map { upstream in
                 Tool(forwarding: upstream, prefix: "busycal_") { arguments in
-                    if upstream.annotations.readOnlyHint != true && !UserDefaults.standard.bool(forKey: Self.writesKey)
-                    {
-                        throw LocalScriptError(message: "Enable Allow Changes in Settings > BusyCal.")
+                    if upstream.annotations.readOnlyHint != true {
+                        try ToolSettings.checkWrite("busycal_" + upstream.name, of: BusyCalService.shared)
                     }
                     let reply = try await LocalScript.call(
                         "imcp-busycal",
@@ -39,10 +37,11 @@ final class BusyCalService: Service, Sendable {
         }
     }
 
-    var tools: [Tool] {
-        let allowChanges = UserDefaults.standard.bool(forKey: Self.writesKey)
-        return installedTools.filter { allowChanges || $0.annotations.readOnlyHint == true }
-    }
+    // The explicit return opts out of the protocol's result builder.
+    var tools: [Tool] { return installedTools }
+
+    /// BusyCal's write tools are new in iMCP Next, so they start off.
+    var writesEnabledByDefault: Bool { false }
 
     var isActivated: Bool { get async { isInstalled } }
 

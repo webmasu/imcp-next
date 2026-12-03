@@ -108,8 +108,8 @@ actor BusyContactStore {
     }
 
     func update(_ args: [String: Value]) async throws -> Value {
-        let disabled = LocalScriptError(message: "Enable Update Contacts in Settings > BusyContacts.")
-        guard UserDefaults.standard.bool(forKey: BusyContactsService.updateEnabledKey) else { throw disabled }
+        let tool = BusyContactsService.updateToolName
+        try ToolSettings.checkWrite(tool, of: BusyContactsService.shared)
         guard let expected = args["revision"]?.stringValue, !expected.isEmpty else {
             throw LocalScriptError(message: "Read the card with busycontacts_get and supply its revision.")
         }
@@ -136,7 +136,7 @@ actor BusyContactStore {
         guard revision(latest, native: try ContactVCard.nativeText(fresh), image: fresh.imageData) == expected else {
             throw conflict
         }
-        guard UserDefaults.standard.bool(forKey: BusyContactsService.updateEnabledKey) else { throw disabled }
+        try ToolSettings.checkWrite(tool, of: BusyContactsService.shared)
         let save = CNSaveRequest()
         save.transactionAuthor = "io.webmasu.iMCP.BusyContacts"
         for key in modified { fresh.setValue(current.value(forKey: key), forKey: key) }

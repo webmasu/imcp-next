@@ -8,9 +8,6 @@ struct ServiceSettingsView: View {
     @ObservedObject var serverController: ServerController
     let config: ServiceConfig
 
-    @AppStorage(ImsgToolCatalog.changesKey) private var imsgChanges = false
-    @AppStorage(BusyCalService.writesKey) private var busyCalAllowChanges = false
-
     var body: some View {
         let isOn = config.binding.wrappedValue
 
@@ -34,29 +31,16 @@ struct ServiceSettingsView: View {
                 }
             }
 
-            if let busyCal = config.service as? BusyCalService {
+            if let busyCal = config.service as? BusyCalService, !busyCal.isInstalled {
                 Section {
-                    if busyCal.isInstalled {
-                        Toggle("Allow Changes in BusyCal", isOn: $busyCalAllowChanges)
-                            .disabled(!isOn)
-                            .onChange(of: busyCalAllowChanges) { _, _ in
-                                Task { await serverController.updateServiceBindings() }
-                            }
-                    } else {
-                        Text(
-                            "Install BusyMac’s official bridge by running Scripts/install-busycal.sh from the iMCP Next checkout."
-                        )
-                    }
+                    Text(
+                        "Install BusyMac’s official bridge by running Scripts/install-busycal.sh from the iMCP Next checkout."
+                    )
                 }
             }
 
             if config.service is MessageService {
                 ImsgSettingsSection()
-                Toggle("Allow Advanced Sends and Changes in Messages", isOn: $imsgChanges)
-                    .disabled(!isOn)
-                    .onChange(of: imsgChanges) { _, _ in
-                        Task { await serverController.updateServiceBindings() }
-                    }
             }
 
             if config.service is ShortcutsService { ShortcutFilesSection() }
@@ -282,6 +266,10 @@ private struct WritesSection: View {
             }
             .disabled(!allowWrites.isEnabled)
             .opacity(allowWrites.isEnabled ? 1 : 0.5)
+        } footer: {
+            if writeTools.contains(where: { service.toolsOffByDefault.contains($0.name) }) {
+                Text("Tools that delete or remove start off. Turn on the ones that clients may use.")
+            }
         }
         .onChange(of: isWriteEnabled) {
             // Tell clients to list the tools again.

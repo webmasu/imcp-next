@@ -2,6 +2,13 @@ import Foundation
 import JSONSchema
 
 final class MessageService: Service {
+    /// Sending and changing Messages are new in iMCP Next, so they start off.
+    var writesEnabledByDefault: Bool { false }
+
+    /// Deleting chats and messages, unsending, and leaving or removing from groups start off
+    /// even while changes are allowed.
+    var toolsOffByDefault: Set<String> { ImsgToolCatalog.removalToolNames }
+
     static let shared = MessageService()
 
     private let limit = JSONSchema.integer(description: "Maximum rows (1 to 100)", minimum: 1, maximum: 100)
