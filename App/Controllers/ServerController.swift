@@ -611,14 +611,15 @@ final class ServerController: ObservableObject {
     }
 
     /// The tools that iMCP's own settings let clients use:
-    /// their services are on and the tools aren't turned off.
+    /// their services are on, their service's "Allow tools that make changes" allows a tool that writes,
+    /// and the tools aren't turned off. These are the tools that `tools/list` offers.
     var availableToolNames: Set<String> {
         let disabled = disabledTools
         let bindings = currentServiceBindings
         var names: Set<String> = []
         for service in ServiceRegistry.services
         where bindings[String(describing: type(of: service))]?.wrappedValue == true {
-            for tool in service.tools where !disabled.contains(tool.name) {
+            for tool in service.listedTools() where !disabled.contains(tool.name) {
                 names.insert(tool.name)
             }
         }
@@ -1059,9 +1060,12 @@ extension RemoteAccessServer {
         self.init(
             tokenStore: tokenStore,
             stateDirectory: Self.nodeStateDirectory,
-            makeNode: { try await EmbeddedTailnetNode.start($0) }
-        ) { [weak networkManager] tokenID in
+            makeNode: { try await EmbeddedTailnetNode.start($0) },
+            sessionClosed: { PhotosService.removeReferenceFiles(for: $0) }
+        ) { [weak networkManager] tokenID, connectionID in
             guard let networkManager else { return nil }
+            // The client is on another device, so it can't open a file URL on this Mac.
+            PhotosService.markRemoteConnection(connectionID)
             let server = MCP.Server.iMCP()
             // A valid access token approves a remote session,
             // so the session doesn't ask the user.
@@ -1070,7 +1074,7 @@ extension RemoteAccessServer {
             // Read current permissions so changes apply to open sessions.
             // The token's name is the user's own label for the device, not a verified identity.
             let client = ToolCallClient(name: tokenStore.token(id: tokenID)?.name, isVerified: false)
-            await networkManager.registerHandlers(for: server, connectionID: UUID(), client: client, gate: gate) {
+            await networkManager.registerHandlers(for: server, connectionID: connectionID, client: client, gate: gate) {
                 tool in
                 tokenStore.token(id: tokenID)?.permissions.allows(tool) ?? false
             }

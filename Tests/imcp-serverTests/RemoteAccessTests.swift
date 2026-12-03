@@ -626,6 +626,92 @@ final class RemoteAccessBindingTests: XCTestCase {
         XCTAssertNil(store.token(id: token.id)?.lastUsedAt)
         await server.closeSessions(forToken: token.id)
     }
+
+    func testRejectedInitializationKeepsTheTokensSessions() async throws {
+        let store = try makeStore()
+        let (token, secret) = AccessToken.make(name: "Laptop", permissions: .readOnly)
+        try store.add(token)
+        let server = RemoteAccessServer.forTesting(tokenStore: store) { _ in MCP.Server(name: "test", version: "1") }
+        var sessionIDs: [String] = []
+        for _ in 0 ..< RemoteAccessServer.maximumSessionsPerToken {
+            let response = await server.respond(to: request(secret: secret), from: first)
+            sessionIDs.append(try XCTUnwrap(response.headers[HTTPHeaderName.sessionID]))
+        }
+
+        // The token is at its limit, but a start that the transport refuses doesn't replace a session.
+        var wrongType = request(secret: secret)
+        wrongType.headers["Content-Type"] = "text/plain"
+        let unsupported = await server.respond(to: wrongType, from: first)
+        XCTAssertEqual(unsupported.statusCode, 415)
+        var jsonOnly = request(secret: secret)
+        jsonOnly.headers["Accept"] = "application/json"
+        let notAcceptable = await server.respond(to: jsonOnly, from: first)
+        XCTAssertEqual(notAcceptable.statusCode, 406)
+
+        for sessionID in sessionIDs {
+            let kept = await server.respond(to: request(secret: secret, sessionID: sessionID), from: first)
+            XCTAssertEqual(kept.statusCode, 200)
+        }
+        await server.closeSessions(forToken: token.id)
+    }
+
+    func testClosedSessionsReleaseTheirConnections() async throws {
+        let store = try makeStore()
+        let (token, secret) = AccessToken.make(name: "Laptop", permissions: .readOnly)
+        try store.add(token)
+        let made = LockedList<UUID>()
+        let released = LockedList<UUID>()
+        let barrier = SessionStartBarrier()
+        let server = RemoteAccessServer(
+            tokenStore: store,
+            stateDirectory: URL(filePath: "/nonexistent/Tailscale"),
+            makeNode: { _ in throw CancellationError() },
+            sessionClosed: { released.append($0) },
+            makeSessionServer: { _, connectionID in
+                made.append(connectionID)
+                await barrier.wait()
+                return MCP.Server(name: "test", version: "1")
+            }
+        )
+
+        // Two devices race for the token, so one session is made but can't start.
+        let message = request(secret: secret)
+        let statuses = await withTaskGroup(of: Int.self) { group in
+            for peer in [first, other] {
+                group.addTask { await server.respond(to: message, from: peer).statusCode }
+            }
+            var statuses: [Int] = []
+            for await status in group { statuses.append(status) }
+            return statuses
+        }
+        XCTAssertEqual(statuses.sorted(), [200, 403])
+        XCTAssertEqual(made.all.count, 2)
+        XCTAssertEqual(released.all.count, 1)
+        XCTAssertTrue(made.all.contains(try XCTUnwrap(released.last)))
+
+        // The session that started releases its connection when it ends.
+        await server.closeSessions(forToken: token.id)
+        XCTAssertEqual(Set(released.all), Set(made.all))
+    }
+
+    func testReferenceFilesAreRefusedForRemoteConnections() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RemoteAccessTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let files = PhotosService.ReferenceFiles(root: root)
+        let remote = UUID()
+        let local = UUID()
+        files.markRemote(remote)
+
+        XCTAssertThrowsError(try files.write(Data("jpeg".utf8), pathExtension: "jpg", for: remote)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("output image"), error.localizedDescription)
+        }
+        XCTAssertThrowsError(try files.create(pathExtension: "heic", for: remote))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory(for: remote).path))
+        XCTAssertNoThrow(try files.write(Data("jpeg".utf8), pathExtension: "jpg", for: local))
+        files.close(remote)
+        files.close(local)
+    }
 }
 
 /// Holds session starts until a number of them arrive, or until the test opens it.
@@ -831,7 +917,7 @@ final class RemoteAccessAuthorizationTests: XCTestCase {
             tokenStore: store,
             stateDirectory: URL(filePath: "/nonexistent/Tailscale"),
             makeNode: { _ in node },
-            makeSessionServer: { _ in
+            makeSessionServer: { _, _ in
                 await barrier.wait()
                 return MCP.Server(name: "test", version: "1")
             }
@@ -945,7 +1031,7 @@ final class RemoteAccessAuthorizationTests: XCTestCase {
                 configurations.append(configuration)
                 return node
             },
-            makeSessionServer: { _ in MCP.Server(name: "test", version: "1") }
+            makeSessionServer: { _, _ in MCP.Server(name: "test", version: "1") }
         )
         let states = StateLog()
         await server.setHandlers(state: { states.append($0) }, tokenUsage: {})
@@ -989,10 +1075,111 @@ final class RemoteAccessAuthorizationTests: XCTestCase {
         let states = StateLog()
         await server.setHandlers(state: { states.append($0) }, tokenUsage: {})
         await server.configure(.init(isEnabled: true, port: 4627, hostname: "mac-imcp"))
-        try await waitUntil {
-            if case .failed = states.last { true } else { false }
-        }
+        try await waitUntil { states.last == .tagged }
         XCTAssertTrue(node.listenedAddresses.isEmpty)
+
+        // Logging out is the way to log in again with the user's own account.
+        await server.logOut()
+        XCTAssertEqual(node.logoutCount, 1)
+        try await waitUntil { states.last == .needsLogin(nil) }
+        await server.stop()
+    }
+
+    func testListensAgainWhenTheNodeComesBackWithAnotherAddress() async throws {
+        let node = FakeTailnetNode(state: .running(me), peers: ["100.64.0.2": owner])
+        let (store, secret) = try makeStore()
+        let server = makeServer(store: store, node: node, refreshInterval: .milliseconds(20))
+        let states = StateLog()
+        await server.setHandlers(state: { states.append($0) }, tokenUsage: {})
+        await server.configure(.init(isEnabled: true, port: 4627, hostname: "mac-imcp"))
+        try await waitUntil { node.listenedAddresses == ["100.64.0.1:4627"] }
+
+        // The node needs a login, such as after its key expired or the device was removed,
+        // then logs in again and gets another address.
+        node.state = .needsLogin(nil)
+        try await waitUntil { states.last == .needsLogin(nil) }
+        var moved = me
+        moved.ipv4Address = "100.64.0.9"
+        node.state = .running(moved)
+        try await waitUntil { node.listenedAddresses == ["100.64.0.1:4627", "100.64.0.9:4627"] }
+        try await waitUntil {
+            if case .running(let endpoint) = states.last { endpoint.ipv4Address == "100.64.0.9" } else { false }
+        }
+
+        let response = try await node.connect(from: "100.64.0.2", sending: initializeRequest(secret: secret))
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200 OK\r\n"), response)
+        await server.stop()
+    }
+
+    func testEndsASessionThatSentTooMuch() async throws {
+        let node = FakeTailnetNode(state: .running(me), peers: ["100.64.0.2": owner])
+        let (store, secret) = try makeStore()
+        // Less than the response to initialize, so that the session ends after it.
+        let server = makeServer(store: store, node: node, maximumSessionBytes: 64)
+        await server.configure(.init(isEnabled: true, port: 4627, hostname: "mac-imcp"))
+        try await waitUntil { !node.listenedAddresses.isEmpty }
+
+        let started = try await node.connect(from: "100.64.0.2", sending: initializeRequest(secret: secret))
+        XCTAssertTrue(started.hasPrefix("HTTP/1.1 200 OK\r\n"), started)
+        XCTAssertTrue(started.contains("\"result\""), started)
+        let sessionID = try XCTUnwrap(Self.sessionID(in: started))
+
+        let ended = try await node.connect(
+            from: "100.64.0.2",
+            sending: pingRequest(secret: secret, sessionID: sessionID)
+        )
+        XCTAssertTrue(ended.hasPrefix("HTTP/1.1 404 Not Found\r\n"), ended)
+        await server.stop()
+    }
+
+    func testKeepsASessionWithinItsByteLimit() async throws {
+        let node = FakeTailnetNode(state: .running(me), peers: ["100.64.0.2": owner])
+        let (store, secret) = try makeStore()
+        let server = makeServer(store: store, node: node)
+        await server.configure(.init(isEnabled: true, port: 4627, hostname: "mac-imcp"))
+        try await waitUntil { !node.listenedAddresses.isEmpty }
+
+        let started = try await node.connect(from: "100.64.0.2", sending: initializeRequest(secret: secret))
+        let sessionID = try XCTUnwrap(Self.sessionID(in: started))
+        let ping = try await node.connect(
+            from: "100.64.0.2",
+            sending: pingRequest(secret: secret, sessionID: sessionID)
+        )
+        XCTAssertTrue(ping.hasPrefix("HTTP/1.1 200 OK\r\n"), ping)
+        await server.stop()
+    }
+
+    func testPort80AcceptsHostsWithoutAPort() async throws {
+        let node = FakeTailnetNode(state: .running(me), peers: ["100.64.0.2": owner])
+        let (store, secret) = try makeStore()
+        let server = makeServer(store: store, node: node)
+        await server.configure(.init(isEnabled: true, port: 80, hostname: "mac-imcp"))
+        try await waitUntil { node.listenedAddresses == ["100.64.0.1:80"] }
+
+        // Clients leave the default port out of the Host header.
+        for host in ["mac-imcp.example.ts.net", "mac-imcp.example.ts.net:80", "100.64.0.1", "mac-imcp"] {
+            let response = try await node.connect(
+                from: "100.64.0.2",
+                sending: initializeRequest(secret: secret, host: host)
+            )
+            XCTAssertTrue(response.hasPrefix("HTTP/1.1 200 OK\r\n"), host)
+        }
+        let origin = try await node.connect(
+            from: "100.64.0.2",
+            sending: initializeRequest(
+                secret: secret,
+                host: "mac-imcp.example.ts.net",
+                origin: "http://mac-imcp.example.ts.net"
+            )
+        )
+        XCTAssertTrue(origin.hasPrefix("HTTP/1.1 200 OK\r\n"), origin)
+        for host in ["evil.example", "mac-imcp.example.ts.net:4627"] {
+            let response = try await node.connect(
+                from: "100.64.0.2",
+                sending: initializeRequest(secret: secret, host: host)
+            )
+            XCTAssertTrue(response.hasPrefix("HTTP/1.1 421 "), host)
+        }
         await server.stop()
     }
 
@@ -1012,14 +1199,18 @@ final class RemoteAccessAuthorizationTests: XCTestCase {
     private func makeServer(
         store: AccessTokenStore,
         node: FakeTailnetNode,
-        peerLifetime: TimeInterval = 60
+        peerLifetime: TimeInterval = 60,
+        refreshInterval: Duration = .seconds(15),
+        maximumSessionBytes: Int = 64 << 20
     ) -> RemoteAccessServer {
         RemoteAccessServer(
             tokenStore: store,
             stateDirectory: URL(filePath: "/nonexistent/Tailscale"),
             makeNode: { _ in node },
-            makeSessionServer: { _ in MCP.Server(name: "test", version: "1") },
-            peerLifetime: peerLifetime
+            makeSessionServer: { _, _ in MCP.Server(name: "test", version: "1") },
+            peerLifetime: peerLifetime,
+            refreshInterval: refreshInterval,
+            maximumSessionBytes: maximumSessionBytes
         )
     }
 
@@ -1090,13 +1281,13 @@ extension RemoteAccessServer {
     /// A server whose node can't start, for tests that call `respond(to:from:)` directly.
     static func forTesting(
         tokenStore: AccessTokenStore,
-        makeSessionServer: @escaping @Sendable (UUID) async -> MCP.Server?
+        makeSessionServer: @escaping @Sendable (_ tokenID: UUID) async -> MCP.Server?
     ) -> RemoteAccessServer {
         RemoteAccessServer(
             tokenStore: tokenStore,
             stateDirectory: URL(filePath: "/nonexistent/Tailscale"),
             makeNode: { _ in throw CancellationError() },
-            makeSessionServer: makeSessionServer
+            makeSessionServer: { tokenID, _ in await makeSessionServer(tokenID) }
         )
     }
 }

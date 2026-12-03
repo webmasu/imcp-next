@@ -881,7 +881,10 @@ so iMCP doesn't serve HTTPS.
 For each connection,
 iMCP asks its node which device and user the peer address belongs to
 before it reads anything,
-and asks again for each request.
+and checks each request against that answer,
+which it asks for again at least once a minute.
+A device that loses access is refused within a minute,
+and its open streams end within about 75 seconds.
 iMCP accepts only untagged devices
 that belong to the same Tailscale user as its node,
 and then requires a valid access token on every request.
@@ -889,10 +892,16 @@ One address can hold up to 8 connections,
 a request must arrive within 60 seconds of its first byte,
 and one token can hold up to 4 sessions:
 a new session replaces that token's oldest one.
+A session ends once it has sent 64 MB,
+because iMCP keeps what a session sends until it ends,
+so that a client can resume a stream;
+the client then starts a new session.
 A token is bound to the first device that uses it,
 and other devices can't use it.
 A session belongs to the token that started it,
 and deleting or re-rolling a token ends its sessions.
+Photo tools return images to a remote client only inline, not by reference,
+because a reference file would stay on the Mac.
 
 The endpoint implements the
 [Streamable HTTP transport][mcp-streamable-http]

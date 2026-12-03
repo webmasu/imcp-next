@@ -210,6 +210,13 @@ struct RemoteAccessSettingsView: View {
                 Text("Waiting for Approval")
                 Text("An admin of your tailnet must approve this device in the Tailscale admin console.")
             }
+        case .tagged:
+            LabeledContent {
+                Button("Log Out…") { isConfirmingLogOut = true }
+            } label: {
+                Text("Device Has Tags")
+                Text("iMCP can't tell which user owns a device with tags. Log out, then log in with your own account.")
+            }
         case .running(let endpoint):
             LabeledContent("URL") {
                 HStack {
@@ -320,6 +327,9 @@ private struct RemoteAccessStatusView: View {
         case .needsApproval:
             Text("Waiting for approval")
                 .foregroundStyle(.orange)
+        case .tagged:
+            Text("Device has tags")
+                .foregroundStyle(.red)
         case .loggingOut:
             Text("Logging out…")
                 .foregroundStyle(.secondary)
