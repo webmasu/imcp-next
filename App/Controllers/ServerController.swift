@@ -1199,6 +1199,9 @@ actor MCPConnectionManager {
         // App shutdown and message-loop completion can both stop this connection.
         guard !isStopping else { return }
         isStopping = true
+        // The SDK doesn't cancel requests in progress when it stops,
+        // so a tool call that still waits to run would run for a client that left.
+        await approvalGate.close()
         await server.stop()
         // The server disconnects only a transport that it started.
         await transport.disconnect()
@@ -1312,6 +1315,15 @@ actor ServerNetworkManager {
     /// so that its approval dialog and its record of the credential it used are released.
     typealias ConnectionClosedHandler = @Sendable (UUID) async -> Void
     private var connectionClosedHandler: ConnectionClosedHandler?
+
+    /// The gates of connections with registered handlers, local and remote,
+    /// so that turning iMCP off can cancel the tool calls that still wait to run.
+    /// Held weakly, because a remote session ends without telling the network manager.
+    private var handlerGates: [ObjectIdentifier: WeakGate] = [:]
+
+    private struct WeakGate {
+        weak var gate: ConnectionApprovalGate?
+    }
 
     private let services = ServiceRegistry.services
     private var serviceBindings: [String: Binding<Bool>] = [:]
@@ -1429,6 +1441,11 @@ actor ServerNetworkManager {
         for task in setupTimeoutTasks.values {
             task.cancel()
         }
+        // Stopping remote access ends its sessions but not their tool calls.
+        for entry in handlerGates.values {
+            await entry.gate?.close()
+        }
+        handlerGates.removeAll()
 
         connections.removeAll()
         connectionTasks.removeAll()
@@ -1681,6 +1698,9 @@ actor ServerNetworkManager {
         gate: ConnectionApprovalGate,
         isToolAllowed: (@Sendable (Tool) async -> Bool)? = nil
     ) async {
+        handlerGates = handlerGates.filter { $0.value.gate != nil }
+        handlerGates[ObjectIdentifier(gate)] = WeakGate(gate: gate)
+
         await server.withApprovedMethodHandler(ListPrompts.self, gate: gate) { _ in
             log.debug("Handling ListPrompts request for \(connectionID)")
             return ListPrompts.Result(prompts: [])
@@ -1894,6 +1914,15 @@ actor ServerNetworkManager {
 
         isEnabledState = enabled
         log.info("iMCP enabled state changed to: \(enabled)")
+
+        // A call checks the switch when it arrives, then may wait to run,
+        // such as behind another script on the AppleScript queue.
+        // Cancel it, so that it doesn't run while iMCP is off.
+        if !enabled {
+            for entry in handlerGates.values {
+                await entry.gate?.cancelRequests()
+            }
+        }
 
         // Notify all connected clients that the tool list has changed.
         for (_, connectionManager) in connections {

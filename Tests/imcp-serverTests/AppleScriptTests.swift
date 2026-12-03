@@ -64,6 +64,34 @@ final class AppleScriptTests: XCTestCase {
         }
     }
 
+    /// A tool call that waits on the queue doesn't run after its connection closes,
+    /// although the SDK never cancels the request.
+    func testClosingTheConnectionStopsItsQueuedScript() async throws {
+        let release = DispatchSemaphore(value: 0)
+        NSAppleScript.executionQueue.async { release.wait() }
+
+        let gate = ConnectionApprovalGate()
+        let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+        let call = Task {
+            try await gate.run {
+                startedContinuation.yield()
+                return try await NSAppleScript.execute("return 2").int32Value
+            }
+        }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        try await Task.sleep(for: .milliseconds(50))
+        await gate.close()
+        release.signal()
+
+        do {
+            let result = try await call.value
+            XCTFail("the queued script ran after its connection closed and returned \(result)")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
     func testScriptErrorsKeepTheirNumberAndMessage() async {
         do {
             _ = try await NSAppleScript.execute("error \"Not allowed.\" number -1743")
