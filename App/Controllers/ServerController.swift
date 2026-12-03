@@ -807,6 +807,8 @@ final class ServerController: ObservableObject {
     }
 
     init() {
+        // Tools that send something to another person ask in iMCP's window.
+        OutboundConfirmers.shared = MacOutboundConfirmer()
         // No client can still read the image files that an earlier launch wrote.
         PhotosService.removeAllReferenceFiles()
         // Carry earlier per-service switches over to "Allow tools that make changes".
@@ -1048,6 +1050,10 @@ private struct ApprovalWaiter {
 
 // MARK: - Connection Management Components
 
+/// The approval gate of each open remote session,
+/// so that closing the session cancels its tool calls in progress, as closing a local connection does.
+private let remoteSessionGates = OSAllocatedUnfairLock<[UUID: ConnectionApprovalGate]>(initialState: [:])
+
 extension RemoteAccessServer {
     /// Where iMCP's node keeps its keys and state, in the app's container.
     static var nodeStateDirectory: URL {
@@ -1061,7 +1067,12 @@ extension RemoteAccessServer {
             tokenStore: tokenStore,
             stateDirectory: Self.nodeStateDirectory,
             makeNode: { try await EmbeddedTailnetNode.start($0) },
-            sessionClosed: { PhotosService.removeReferenceFiles(for: $0) }
+            sessionClosed: { connectionID in
+                PhotosService.removeReferenceFiles(for: connectionID)
+                if let gate = remoteSessionGates.withLock({ $0.removeValue(forKey: connectionID) }) {
+                    Task { await gate.close() }
+                }
+            }
         ) { [weak networkManager] tokenID, connectionID in
             guard let networkManager else { return nil }
             // The client is on another device, so it can't open a file URL on this Mac.
@@ -1071,6 +1082,7 @@ extension RemoteAccessServer {
             // so the session doesn't ask the user.
             let gate = ConnectionApprovalGate()
             try? await gate.approve { true }
+            remoteSessionGates.withLock { $0[connectionID] = gate }
             // Read current permissions so changes apply to open sessions.
             // The token's name is the user's own label for the device, not a verified identity.
             let client = ToolCallClient(name: tokenStore.token(id: tokenID)?.name, isVerified: false)

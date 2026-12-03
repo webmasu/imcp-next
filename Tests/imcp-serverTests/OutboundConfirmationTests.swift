@@ -19,6 +19,17 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(request.body, "line one\nline two", "the body is shown as it will be sent")
     }
 
+    func testToolsDeclineUntilTheAppSetsItsWindow() async throws {
+        // The test target has no app launch, so the shared confirmer is still the declining one.
+        let request = OutboundConfirmationRequest(action: "Send Mail", clientName: "Test", details: [])
+        let answer = await OutboundConfirmers.shared.confirm(request)
+        XCTAssertEqual(answer, .declined)
+        do {
+            _ = try await OutboundConfirmers.shared.approve(request) { XCTFail("Sent without approval") }
+            XCTFail("An unset confirmer approved a send.")
+        } catch is OutboundConfirmationError {}
+    }
+
     func testAnEmptyClientNameIsLeftOut() {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: " \n", details: []).clientName)
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)

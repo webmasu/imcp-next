@@ -124,7 +124,7 @@ extension MessageService {
             fields: fields,
             clientName: ToolCallContext.clientName
         )
-        return try await MacOutboundConfirmer().approve(request) {
+        return try await OutboundConfirmers.shared.approve(request) {
             try ToolSettings.checkWrite(tool, of: shared)
             return try await connection.call(method, arguments, catalogDigest: catalogDigest)
         }

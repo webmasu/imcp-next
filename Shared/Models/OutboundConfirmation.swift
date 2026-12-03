@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What a person is asked to approve before iMCP does something that reaches another person,
 /// such as sending a message or an email, or placing a call.
@@ -88,6 +89,23 @@ enum OutboundConfirmationAnswer: Equatable, Sendable {
 /// The Mac app shows a window; tests answer without one.
 protocol OutboundConfirming: Sendable {
     func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer
+}
+
+/// The confirmer that tools use. The app sets its window at launch.
+/// Until then, and in tests that don't set one, every request is declined,
+/// so nothing goes out without the person's approval.
+enum OutboundConfirmers {
+    private static let current = OSAllocatedUnfairLock<any OutboundConfirming>(initialState: DecliningConfirmer())
+
+    static var shared: any OutboundConfirming {
+        get { current.withLock { $0 } }
+        set { current.withLock { $0 = newValue } }
+    }
+}
+
+/// A confirmer that declines everything.
+struct DecliningConfirmer: OutboundConfirming {
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer { .declined }
 }
 
 extension OutboundConfirming {
