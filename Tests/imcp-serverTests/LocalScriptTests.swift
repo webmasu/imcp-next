@@ -27,6 +27,19 @@ final class LocalScriptTests: XCTestCase {
         XCTAssertEqual(received, payload)
     }
 
+    /// A helper from another build must not run, so a missing or edited file counts as changed.
+    func testChangedFilesListsMissingAndEditedFiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("helper".utf8).write(to: directory.appendingPathComponent("same"))
+        try Data("edited".utf8).write(to: directory.appendingPathComponent("edited"))
+        let digest = "e81d3b0e9d82feaaf5f6e55bdff24731d7eee08632ffa63801e6397290c5d20a"  // SHA-256 of "helper"
+        let expected = ["same": digest, "edited": digest, "missing": digest]
+        XCTAssertEqual(LocalScript.changedFiles(expected, in: directory), ["edited", "missing"])
+        XCTAssertEqual(LocalScript.changedFiles(["same": digest], in: directory), [])
+    }
+
     func testWriteFailsWhenNothingReads() async throws {
         let pipe = Pipe()
         _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)

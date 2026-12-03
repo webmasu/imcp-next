@@ -5,6 +5,8 @@ import json
 import os
 from unittest import mock
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -16,6 +18,7 @@ loader = importlib.machinery.SourceFileLoader("imcp_imsg", str(script))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 imsg = importlib.util.module_from_spec(spec)
 loader.exec_module(imsg)
+CATALOG = script.parents[2] / "App/Services/imsg-tools.json"
 
 
 class ImsgConnectionTests(unittest.TestCase):
@@ -174,6 +177,100 @@ class ImsgConnectionTests(unittest.TestCase):
             imsg.exchange(["/bin/echo", '{"jsonrpc":"2.0","id":true,"result":{}}'], {})
         with self.assertRaisesRegex(ValueError, "exceeded"):
             imsg.exchange([sys.executable, "-c", "print('x'*9000000)"], {})
+
+    def test_every_change_tool_is_confirmed_starts_off_or_is_a_signal(self):
+        tools = json.loads(CATALOG.read_text())["tools"]
+        # Tools that change only the user's own state, or send a signal that carries
+        # nothing the client wrote, so they need no confirmation window.
+        unconfirmed = {"chat_mark", "name_photo_set", "notify_anyways", "read", "typing"}
+        self.assertLessEqual(unconfirmed, tools.keys())
+        for name, spec in tools.items():
+            outbound, removes = spec.get("outbound"), spec.get("removes", False)
+            if spec["read"]:
+                self.assertFalse(outbound or removes or name in unconfirmed, name)
+                continue
+            # A new change tool has to be placed in exactly one group before it ships.
+            self.assertEqual([bool(outbound), removes is True, name in unconfirmed].count(True), 1, name)
+            if outbound:
+                self.assertTrue(isinstance(outbound, str) and 0 < len(outbound) <= 40, name)
+            if re.search(r"delete|unsend|leave|remove|clear", name):
+                self.assertIs(removes, True, name)
+
+    def test_catalog_lists_the_helper_it_was_built_with(self):
+        manifest = json.loads(CATALOG.read_text())["helper"]
+        actual = {name: hashlib.sha256((script.parent / name).read_bytes()).hexdigest() for name in manifest}
+        self.assertEqual(manifest, actual, 'Update "helper" in App/Services/imsg-tools.json')
+        installer = (script.parents[1] / "install-imsg-connection.sh").read_text()
+        self.assertEqual(set(re.findall(r'"\$dir/([^"]+)"', installer)), set(manifest) | {"imsg-tools.json"})
+
+    def test_check_only_returns_what_imsg_would_get_without_running_it(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "outbox"
+            folder.mkdir()
+            (folder / "photo.jpg").write_bytes(b"x")
+            command, exchange, capture = mock.Mock(), mock.Mock(), mock.Mock()
+            with mock.patch.object(ops, "catalog", return_value=catalog):
+                reply = ops.execute("send_attachment", {"chat": "c", "file": str(folder / ".." / "outbox" / "photo.jpg")},
+                                    "local", "", command, exchange, capture, str(folder), None, True)
+            self.assertEqual(reply, {"result": {"chat": "c", "file": str((folder / "photo.jpg").resolve())}})
+            for fake in (command, exchange, capture):
+                fake.assert_not_called()
+        for line, expected in [({"method": "check:send", "params": {"to": "a", "text": "hi"}},
+                                {"result": {"to": "a", "text": "hi"}}),
+                               ({"method": "check:send", "params": {"text": "hi"}}, "error"),
+                               ({"method": "check:read", "params": {}}, "error")]:
+            child = subprocess.run([sys.executable, str(script), "local", "/nonexistent/imsg"],
+                                   input=json.dumps(line).encode(), capture_output=True, timeout=30)
+            reply = json.loads(child.stdout)
+            self.assertEqual(reply if expected != "error" else next(iter(reply)), expected, line)
+
+    def test_validation_names_the_fields(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        with mock.patch.object(ops, "catalog", return_value=catalog):
+            with self.assertRaisesRegex(ValueError, "^Missing required imsg parameter: chat$"):
+                ops.execute("tapback", {"message": "g", "kind": "love"}, "local", "", imsg.command, None, None)
+            with self.assertRaisesRegex(ValueError, "^Unknown imsg parameter: colour, size$"):
+                ops.execute("tapback", {"chat": "c", "message": "g", "kind": "love", "size": 1, "colour": "red"},
+                            "local", "", imsg.command, None, None)
+
+    def test_native_params_for_tools_that_send_files_only_over_ssh(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        native = {"native_params": {"chat_guid": "c", "text": "hi"}}
+        exchange = mock.Mock(return_value={"result": {}})
+        with mock.patch.object(ops, "catalog", return_value=catalog):
+            for mode in ("local", "imsg-vm"):
+                with self.assertRaisesRegex(ValueError, "only its typed fields"):
+                    ops.execute("send_rich", native, mode, "", imsg.command, exchange, None)
+            exchange.assert_not_called()
+            ops.execute("send_rich", native, "ssh", "vm", imsg.command, exchange, None)
+            self.assertEqual(exchange.call_args.args[1]["params"], native["native_params"])
+
+    def test_watch_over_ssh_stops_itself_after_the_window(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        capture = mock.Mock(return_value=b"")
+        with mock.patch.object(ops, "catalog", return_value=catalog):
+            ops.execute("watch", {"chat_id": 4, "seconds": 3}, "ssh", "vm", imsg.command, None, capture)
+        remote = shlex.split(capture.call_args.args[0][-1])
+        self.assertEqual(remote[:5], ["/bin/sh", "-c", ops.WATCH_GUARD, "sh", "5"])
+        self.assertEqual(remote[5:], ["/usr/local/bin/imsg", "watch", "--chat-id=4", "--json"])
+        self.assertEqual(ops.invocation(["/test/imsg", "rpc"], "local", ["watch"], 5), ["/test/imsg", "watch"])
+        # The guard stops a command that never ends on its own...
+        start = time.monotonic()
+        child = subprocess.run(["/bin/sh", "-c", ops.WATCH_GUARD, "sh", "1", "/bin/sleep", "30"],
+                               capture_output=True, timeout=10)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertNotEqual(child.returncode, 0)
+        # ...and passes an early failure on at once, with its status and message.
+        start = time.monotonic()
+        child = subprocess.run(["/bin/sh", "-c", ops.WATCH_GUARD, "sh", "20", "/bin/sh", "-c", "echo bad >&2; exit 3"],
+                               capture_output=True, timeout=10)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual((child.returncode, child.stderr.strip()), (3, b"bad"))
 
 
 if __name__ == "__main__":

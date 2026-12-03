@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -7,14 +8,28 @@ struct LocalScriptError: LocalizedError {
 }
 
 enum LocalScript {
-    static func call(_ name: String, arguments: [String] = [], request: Value) async throws -> Value {
-        let directory = try FileManager.default.url(
+    /// The folder of installed scripts. The App Sandbox lets the app read it but not write to it.
+    static func directory() throws -> URL {
+        try FileManager.default.url(
             for: .applicationScriptsDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: false
         )
-        let url = directory.appendingPathComponent(name)
+    }
+
+    /// The names in `expected` whose file in `directory` is missing or has another SHA-256.
+    ///
+    /// `expected` maps file names to lowercase hexadecimal SHA-256 digests.
+    static func changedFiles(_ expected: [String: String], in directory: URL) -> [String] {
+        expected.keys.sorted().filter { name in
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return true }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() != expected[name]
+        }
+    }
+
+    static func call(_ name: String, arguments: [String] = [], request: Value) async throws -> Value {
+        let url = try directory().appendingPathComponent(name)
         guard FileManager.default.isExecutableFile(atPath: url.path) else {
             throw LocalScriptError(
                 message: "Install \(name) in the app’s Application Scripts folder. See the fork’s README."

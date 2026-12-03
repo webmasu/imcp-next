@@ -64,7 +64,7 @@ final class MessageService: Service {
         Tool(
             name: "messages_send",
             description:
-                "Send text, an attachment or both. Supply one recipient or chat selector. Check history after an uncertain result before sending again.",
+                "Send text, an attachment or both. Supply one recipient or chat selector. The user approves each send in a window on the Mac. Check history after an uncertain result before sending again.",
             inputSchema: .object(
                 properties: [
                     "to": .string(description: "Recipient phone number or email"),
@@ -87,6 +87,99 @@ final class MessageService: Service {
                 idempotentHint: false,
                 openWorldHint: true
             )
-        ) { try await ImsgConnection.current.call("send", $0) }
+        ) { try await Self.send("messages_send", action: "Send Message", method: "send", $0, fields: Self.sendFields) }
+    }
+
+    /// The fields of `messages_send`, in the order that its confirmation shows them.
+    private static let sendFields = [
+        "to", "chat_id", "chat_identifier", "chat_guid", "service", "region", "allow_sms_fallback", "file", "text",
+    ]
+}
+
+// MARK: - Sending to another person
+
+extension MessageService {
+    /// Sends something to another person once the person approves it in a window.
+    ///
+    /// The helper checks the request first, so the person is never asked about a send that would fail
+    /// those checks, and the window shows a file at the path that the helper resolved.
+    /// The tool's switches are checked again after the window, which can stay up for 50 seconds.
+    static func send(
+        _ tool: String,
+        action: String,
+        method: String,
+        _ arguments: [String: Value],
+        fields: [String],
+        catalogDigest: String? = nil
+    ) async throws -> Value {
+        let connection = ImsgConnection.current
+        let checked = try await connection.call(method, arguments, catalogDigest: catalogDigest, checkOnly: true)
+        guard let checked = checked.objectValue else {
+            throw LocalScriptError(message: "The imsg helper returned nothing to confirm, so nothing was sent.")
+        }
+        let request = confirmation(
+            action: action,
+            arguments: checked,
+            isNative: arguments["native_params"] != nil,
+            fields: fields,
+            clientName: ToolCallContext.clientName
+        )
+        return try await MacOutboundConfirmer().approve(request) {
+            try ToolSettings.checkWrite(tool, of: shared)
+            return try await connection.call(method, arguments, catalogDigest: catalogDigest)
+        }
+    }
+
+    /// What the person approves: each argument on its own line in the tool's field order,
+    /// and the text as the body.
+    ///
+    /// Native parameters are shown whole, as JSON, since their keys differ by method.
+    static func confirmation(
+        action: String,
+        arguments: [String: Value],
+        isNative: Bool,
+        fields: [String],
+        clientName: String?
+    ) -> OutboundConfirmationRequest {
+        if isNative {
+            return OutboundConfirmationRequest(
+                action: action,
+                clientName: clientName,
+                details: [],
+                body: json(.object(arguments))
+            )
+        }
+        let bodyField = ["text", "new_text", "question", "parts"].first { arguments[$0]?.stringValue != nil }
+        // The helper refuses fields that the tool doesn't list; any that it returns are shown anyway.
+        let order = fields + arguments.keys.filter { !fields.contains($0) }.sorted()
+        let details = order.filter { $0 != bodyField }.flatMap { field -> [OutboundConfirmationRequest.Detail] in
+            guard let value = arguments[field] else { return [] }
+            let label = field.prefix(1).uppercased() + field.dropFirst().replacingOccurrences(of: "_", with: " ")
+            // One line per item, so an item that contains a comma can't look like two.
+            return (value.arrayValue ?? [value]).map { .init(label: label, value: text($0)) }
+        }
+        return OutboundConfirmationRequest(
+            action: action,
+            clientName: clientName,
+            details: details,
+            body: bodyField.flatMap { arguments[$0]?.stringValue }
+        )
+    }
+
+    private static func text(_ value: Value) -> String {
+        switch value {
+        case .string(let string): string
+        case .bool(let flag): flag ? "Yes" : "No"
+        case .int(let number): String(number)
+        case .double(let number): String(number)
+        default: json(value)
+        }
+    }
+
+    private static func json(_ value: Value) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        // Fall back to a plain description, so the window never hides what is sent.
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? String(describing: value)
     }
 }
