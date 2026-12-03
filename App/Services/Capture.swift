@@ -206,7 +206,11 @@ final class CaptureService: NSObject, Service {
             let autoExposure = arguments["autoExposure"]?.boolValue ?? true
             let autoFocus = arguments["autoFocus"]?.boolValue ?? true
             let autoWhiteBalance = arguments["autoWhiteBalance"]?.boolValue ?? true
-            let delay = arguments["delay"]?.doubleValue ?? 1.0
+            // numericValue also accepts whole numbers, which doubleValue reads as missing.
+            let delay = arguments["delay"]?.numericValue ?? 1.0
+            guard (0 ... 60).contains(delay) else {
+                throw ToolInputError("delay must be from 0 to 60 seconds.")
+            }
 
             let captureSession = AVCaptureSession()
             captureSession.sessionPreset = preset.avPreset
@@ -272,8 +276,9 @@ final class CaptureService: NSObject, Service {
                     continuation.resume(with: result)
                 }
 
+                // The timeout starts before the delay, so it must cover the delay too.
                 let timeoutTask = Task {
-                    try await Task.sleep(for: .seconds(10))
+                    try await Task.sleep(for: .seconds(10 + delay))
                     await resumeOnce(
                         .failure(
                             NSError(
@@ -303,6 +308,8 @@ final class CaptureService: NSObject, Service {
                         await resumeOnce(.failure(error), nil)
                         return
                     }
+                    // A stopped session can't capture. The timeout answers instead, or already did.
+                    guard captureSession.isRunning else { return }
 
                     let settings = AVCapturePhotoSettings()
                     if photoOutput.supportedFlashModes.contains(flash.avFlashMode) {
@@ -364,7 +371,11 @@ final class CaptureService: NSObject, Service {
                     rawValue: arguments["format"]?.stringValue ?? AudioFormat.default.rawValue
                 )
                 ?? .mp4
-            let duration = arguments["duration"].flatMap { Double($0) } ?? 10.0
+            let duration = arguments["duration"]?.numericValue ?? 10.0
+            // The server doesn't check arguments against the schema, so enforce its limits here.
+            guard (1 ... 300).contains(duration) else {
+                throw ToolInputError("duration must be from 1 to 300 seconds.")
+            }
             let quality = arguments["quality"]?.stringValue ?? "medium"
 
             let tempURL = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -398,23 +409,20 @@ final class CaptureService: NSObject, Service {
             }()
 
             let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
-            recorder.record(forDuration: duration)
-
-            return try await withCheckedThrowingContinuation { continuation in
-                Task {
-                    defer { recorder.stop() }
-                    do {
-                        try await Task.sleep(for: .seconds(duration + 0.5))
-                        recorder.stop()
-                        let audioData = try Data(contentsOf: tempURL)
-                        try FileManager.default.removeItem(at: tempURL)
-                        let audioValue = Value.data(mimeType: format.mimeType, audioData)
-                        continuation.resume(returning: audioValue)
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            guard recorder.record(forDuration: duration) else {
+                throw NSError(
+                    domain: "CaptureServiceError",
+                    code: 11,
+                    userInfo: [NSLocalizedDescriptionKey: "Could not start recording"]
+                )
             }
+            // Wait in this task, so cancelling the call also turns the microphone off.
+            defer { recorder.stop() }
+            try await Task.sleep(for: .seconds(duration + 0.5))
+            recorder.stop()
+            let audioData = try Data(contentsOf: tempURL)
+            return Value.data(mimeType: format.mimeType, audioData)
         }
 
         Tool(
@@ -560,7 +568,17 @@ final class CaptureService: NSObject, Service {
                 let appWindows = availableContent.windows.filter {
                     $0.owningApplication == application
                 }
-                guard let firstDisplay = availableContent.displays.first else {
+                // A display filter shows only that display, so use the one that holds most of
+                // the app's first window on screen, which may not be the first display.
+                let shownWindow = appWindows.first { $0.isOnScreen && $0.windowLayer == 0 }
+                let appDisplay = shownWindow.flatMap { window in
+                    availableContent.displays
+                        .map { (display: $0, overlap: $0.frame.intersection(window.frame)) }
+                        .filter { !$0.overlap.isNull }
+                        .max { $0.overlap.width * $0.overlap.height < $1.overlap.width * $1.overlap.height }?
+                        .display
+                }
+                guard let display = appDisplay ?? availableContent.displays.first else {
                     throw NSError(
                         domain: "CaptureServiceError",
                         code: 26,
@@ -571,7 +589,7 @@ final class CaptureService: NSObject, Service {
                     )
                 }
                 contentFilter = SCContentFilter(
-                    display: firstDisplay,
+                    display: display,
                     including: appWindows
                 )
             }
@@ -583,13 +601,11 @@ final class CaptureService: NSObject, Service {
             streamConfiguration.scalesToFit = true
             streamConfiguration.pixelFormat = kCVPixelFormatType_32BGRA
 
-            // Apply quality settings based on the display
-            if let display = availableContent.displays.first {
-                let scaledWidth = Int(CGFloat(display.width) * quality.scaleFactor)
-                let scaledHeight = Int(CGFloat(display.height) * quality.scaleFactor)
-                streamConfiguration.width = scaledWidth
-                streamConfiguration.height = scaledHeight
-            }
+            // Size the image to what the filter captures, in points, so a window or another display
+            // isn't scaled into the first display's shape.
+            let contentSize = contentFilter.contentRect.size
+            streamConfiguration.width = max(1, Int(contentSize.width * quality.scaleFactor))
+            streamConfiguration.height = max(1, Int(contentSize.height * quality.scaleFactor))
 
             return try await withCheckedThrowingContinuation { continuation in
                 let resumeGate = ResumeGate()
