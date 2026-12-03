@@ -133,6 +133,10 @@ public enum ToolCallContext {
     /// and `false` when the client reported it, or when there's no name.
     /// A window that shows the name can say whether the client chose it.
     @TaskLocal public static var clientNameIsVerified = false
+
+    /// Whether ``clientName`` is the name of the access token that a remote session uses:
+    /// the person's own label for a device, not a name that the client chose.
+    @TaskLocal public static var clientUsesAccessToken = false
 }
 
 /// A JSON-LD document that lists values in `@graph` under one `@context`.

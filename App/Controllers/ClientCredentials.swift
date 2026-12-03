@@ -173,6 +173,8 @@ struct ToolCallClient: Equatable, Sendable {
     /// Whether `name` is the signing identifier of a client
     /// that a verified code signature admitted.
     var isVerified: Bool
+    /// Whether `name` is the name of the access token that a remote session uses.
+    var usesAccessToken = false
 }
 
 extension ToolCallContext {
@@ -185,7 +187,9 @@ extension ToolCallContext {
         try await $connectionID.withValue(connectionID) {
             try await $clientName.withValue(client.name) {
                 try await $clientNameIsVerified.withValue(client.isVerified) {
-                    try await operation()
+                    try await $clientUsesAccessToken.withValue(client.usesAccessToken) {
+                        try await operation()
+                    }
                 }
             }
         }

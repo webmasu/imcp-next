@@ -112,6 +112,14 @@ extension MessageService {
         fields: [String],
         catalogDigest: String? = nil
     ) async throws -> Value {
+        // The helper treats a null as no native parameters, so only an object switches to them.
+        if let native = arguments["native_params"], native.objectValue == nil {
+            throw ToolInputError("native_params must be an object.")
+        }
+        // The window can't show text that the helper reads from a file.
+        if arguments["parts_file"] != nil {
+            throw ToolInputError("Pass the parts inline as parts, so that they can be shown before sending.")
+        }
         let connection = ImsgConnection.current
         let checked = try await connection.call(method, arguments, catalogDigest: catalogDigest, checkOnly: true)
         guard let checked = checked.objectValue else {
@@ -120,7 +128,6 @@ extension MessageService {
         let request = confirmation(
             action: action,
             arguments: checked,
-            isNative: arguments["native_params"] != nil,
             fields: fields,
             clientName: ToolCallContext.clientName
         )
@@ -130,56 +137,13 @@ extension MessageService {
         }
     }
 
-    /// What the person approves: each argument on its own line in the tool's field order,
-    /// and the text as the body.
-    ///
-    /// Native parameters are shown whole, as JSON, since their keys differ by method.
+    /// What the person approves. See `MessagesConfirmation`.
     static func confirmation(
         action: String,
         arguments: [String: Value],
-        isNative: Bool,
         fields: [String],
         clientName: String?
     ) -> OutboundConfirmationRequest {
-        if isNative {
-            return OutboundConfirmationRequest(
-                action: action,
-                clientName: clientName,
-                details: [],
-                body: json(.object(arguments))
-            )
-        }
-        let bodyField = ["text", "new_text", "question", "parts"].first { arguments[$0]?.stringValue != nil }
-        // The helper refuses fields that the tool doesn't list; any that it returns are shown anyway.
-        let order = fields + arguments.keys.filter { !fields.contains($0) }.sorted()
-        let details = order.filter { $0 != bodyField }.flatMap { field -> [OutboundConfirmationRequest.Detail] in
-            guard let value = arguments[field] else { return [] }
-            let label = field.prefix(1).uppercased() + field.dropFirst().replacingOccurrences(of: "_", with: " ")
-            // One line per item, so an item that contains a comma can't look like two.
-            return (value.arrayValue ?? [value]).map { .init(label: label, value: text($0)) }
-        }
-        return OutboundConfirmationRequest(
-            action: action,
-            clientName: clientName,
-            details: details,
-            body: bodyField.flatMap { arguments[$0]?.stringValue }
-        )
-    }
-
-    private static func text(_ value: Value) -> String {
-        switch value {
-        case .string(let string): string
-        case .bool(let flag): flag ? "Yes" : "No"
-        case .int(let number): String(number)
-        case .double(let number): String(number)
-        default: json(value)
-        }
-    }
-
-    private static func json(_ value: Value) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        // Fall back to a plain description, so the window never hides what is sent.
-        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? String(describing: value)
+        MessagesConfirmation.request(action: action, arguments: arguments, fields: fields, clientName: clientName)
     }
 }

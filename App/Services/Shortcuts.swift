@@ -189,18 +189,24 @@ final class ShortcutsService: Service {
         try process.run()
         // Foundation calls waitUntilExit reliably even for a very short-lived process.
         let waiter = Task.detached { process.waitUntilExit() }
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { await waiter.value }
-            group.addTask {
-                try await Task.sleep(for: .seconds(300))
-                throw ToolInputError("Shortcuts timed out after five minutes.")
-            }
-            defer { group.cancelAll() }
-            do { _ = try await group.next() } catch {
-                if process.isRunning { process.terminate() }
-                throw error
+        // A started shortcut runs to the end, as a started script does: stopping it partway,
+        // such as when iMCP is turned off, could leave some of its actions done and others not.
+        // The unstructured task doesn't inherit the call's cancellation; only the timeout stops it.
+        let run = Task {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { await waiter.value }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(300))
+                    throw ToolInputError("Shortcuts timed out after five minutes.")
+                }
+                defer { group.cancelAll() }
+                do { _ = try await group.next() } catch {
+                    if process.isRunning { process.terminate() }
+                    throw error
+                }
             }
         }
+        try await run.value
         guard process.terminationStatus == 0 else {
             throw ToolInputError(try String(contentsOf: error, encoding: .utf8))
         }

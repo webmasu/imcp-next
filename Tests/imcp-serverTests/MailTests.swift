@@ -179,6 +179,24 @@ final class MailTests: XCTestCase {
         XCTAssertFalse(OutgoingMail.wasNotSent(ToolInputError("Mail did not confirm accepting the message.")))
     }
 
+    func testSubjectTooLongToShowIsRefusedBeforeAsking() async throws {
+        let confirmer = RecordingConfirmer(answer: .approved)
+        let service = MailService(outboundConfirmer: confirmer)
+        // Zero-width spaces would push the rest of the subject past the window's line.
+        let subject = "Lunch?" + String(repeating: "\u{200B}", count: 600) + "confidential"
+        do {
+            _ = try await service.call(
+                tool: "mail_send",
+                with: ["to": ["a@example.org"], "subject": .string(subject), "body": "Noon?"]
+            )
+            XCTFail("A subject the window couldn't show whole was sent.")
+        } catch let error as OutboundConfirmationError {
+            XCTAssertEqual(error, .tooLongToShow(action: "Send Mail", field: "Subject"))
+        }
+        let requests = await confirmer.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
     func testConfirmationShowsTheSenderRecipientsSubjectAndBody() throws {
         let mail = try OutgoingMail([
             "from": "me@example.org", "to": ["a@example.org", "b@example.org"], "cc": ["c@example.org"],

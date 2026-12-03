@@ -170,13 +170,14 @@ final class ContactsUpdateTests: XCTestCase {
         XCTAssertEqual(contact.postalAddresses[0].value.isoCountryCode, "")
     }
 
-    func testNullOrEmptyObjectRemovesAnAddress() throws {
+    func testNullRemovesAnAddressAndAnEmptyObjectIsRefused() throws {
         let contact = seededContact()
         try contact.populate(from: ["postalAddresses": ["home": nil]])
         XCTAssertEqual(contact.postalAddresses.map(\.label), [CNLabelWork])
 
-        try contact.populate(from: ["postalAddresses": ["work": [:]]])
-        XCTAssertTrue(contact.postalAddresses.isEmpty)
+        // An empty object names nothing to change, so it can't silently remove the address.
+        XCTAssertThrowsError(try contact.populate(from: ["postalAddresses": ["work": [:]]]))
+        XCTAssertEqual(contact.postalAddresses.map(\.label), [CNLabelWork])
     }
 
     func testInvalidArgumentsThrowAndChangeNothing() {

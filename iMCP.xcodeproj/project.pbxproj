@@ -45,6 +45,7 @@
 		D1A9000000000000000000E2 /* ../../Shared/Models/ToolSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000E1 /* ../../Shared/Models/ToolSettings.swift */; };
 		D1A9000000000000000000F2 /* ../../App/Controllers/WriteSettingsMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000F1 /* ../../App/Controllers/WriteSettingsMigration.swift */; };
 		D1A900000000000000000102 /* ToolSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A900000000000000000101 /* ToolSettingsTests.swift */; };
+		D1A900000000000000000112 /* ../../App/Services/MessagesConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A900000000000000000111 /* ../../App/Services/MessagesConfirmation.swift */; };
 		D1A9000000000000000000C2 /* LocalScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000C1 /* LocalScriptTests.swift */; };
 		D1A9000000000000000000D2 /* ContactVCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000D1 /* ContactVCardTests.swift */; };
 		C0417AC70000000000000002 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */; };
@@ -215,6 +216,7 @@
 		D1A9000000000000000000E1 /* ../../Shared/Models/ToolSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../Shared/Models/ToolSettings.swift"; sourceTree = "<group>"; };
 		D1A9000000000000000000F1 /* ../../App/Controllers/WriteSettingsMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Controllers/WriteSettingsMigration.swift"; sourceTree = "<group>"; };
 		D1A900000000000000000101 /* ToolSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettingsTests.swift; sourceTree = "<group>"; };
+		D1A900000000000000000111 /* ../../App/Services/MessagesConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Services/MessagesConfirmation.swift"; sourceTree = "<group>"; };
 		D1A9000000000000000000C1 /* LocalScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalScriptTests.swift; sourceTree = "<group>"; };
 		D1A9000000000000000000D1 /* ContactVCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactVCardTests.swift; sourceTree = "<group>"; };
 		C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
@@ -492,6 +494,7 @@
 				C0417AC70000000000000003 /* ContactsUpdateTests.swift */,
 				C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */,
 				D1A9000000000000000000C1 /* LocalScriptTests.swift */,
+				D1A900000000000000000111 /* ../../App/Services/MessagesConfirmation.swift */,
 				D1A900000000000000000101 /* ToolSettingsTests.swift */,
 				D1A9000000000000000000F1 /* ../../App/Controllers/WriteSettingsMigration.swift */,
 				D1A9000000000000000000E1 /* ../../Shared/Models/ToolSettings.swift */,
@@ -905,6 +908,7 @@
 				C0417AC70000000000000004 /* ContactsUpdateTests.swift in Sources */,
 				C0417AC70000000000000002 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
 				D1A9000000000000000000C2 /* LocalScriptTests.swift in Sources */,
+				D1A900000000000000000112 /* ../../App/Services/MessagesConfirmation.swift in Sources */,
 				D1A900000000000000000102 /* ToolSettingsTests.swift in Sources */,
 				D1A9000000000000000000F2 /* ../../App/Controllers/WriteSettingsMigration.swift in Sources */,
 				D1A9000000000000000000E2 /* ../../Shared/Models/ToolSettings.swift in Sources */,

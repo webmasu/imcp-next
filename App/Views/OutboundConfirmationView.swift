@@ -8,6 +8,8 @@ struct OutboundConfirmationView: View {
     let request: OutboundConfirmationRequest
     /// Whether iMCP verified the client's name. See `ToolCallContext.clientNameIsVerified`.
     var isClientVerified = false
+    /// Whether the client's name is a remote access token's. See `ToolCallContext.clientUsesAccessToken`.
+    var usesAccessToken = false
     let onApprove: () -> Void
     let onDecline: () -> Void
 
@@ -27,6 +29,8 @@ struct OutboundConfirmationView: View {
             Group {
                 if let clientName = request.clientName, isClientVerified {
                     Text("\"\(clientName)\" wants to do this.")
+                } else if let clientName = request.clientName, usesAccessToken {
+                    Text("A device using the access token \"\(clientName)\" wants to do this.")
                 } else if let clientName = request.clientName {
                     // Any process can choose this name, so it must not read like a verified one.
                     Text(
@@ -122,12 +126,14 @@ final class OutboundConfirmationWindowController: NSObject, NSWindowDelegate {
     func show(
         _ request: OutboundConfirmationRequest,
         isClientVerified: Bool = false,
+        usesAccessToken: Bool = false,
         onAnswer: @escaping (Bool) -> Void
     ) -> () -> Void {
         let id = UUID()
         let view = OutboundConfirmationView(
             request: request,
             isClientVerified: isClientVerified,
+            usesAccessToken: usesAccessToken,
             onApprove: { [weak self] in self?.answer(id, true) },
             onDecline: { [weak self] in self?.answer(id, false) }
         )
@@ -181,10 +187,12 @@ struct MacOutboundConfirmer: OutboundConfirming {
         // The request's client name comes from the tool call in progress,
         // so the call's context says whether iMCP verified it.
         let isClientVerified = ToolCallContext.clientNameIsVerified
+        let usesAccessToken = ToolCallContext.clientUsesAccessToken
         return await OutboundConfirmation.ask { onAnswer in
             OutboundConfirmationWindowController.shared.show(
                 request,
                 isClientVerified: isClientVerified,
+                usesAccessToken: usesAccessToken,
                 onAnswer: onAnswer
             )
         }

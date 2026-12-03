@@ -1085,7 +1085,11 @@ extension RemoteAccessServer {
             remoteSessionGates.withLock { $0[connectionID] = gate }
             // Read current permissions so changes apply to open sessions.
             // The token's name is the user's own label for the device, not a verified identity.
-            let client = ToolCallClient(name: tokenStore.token(id: tokenID)?.name, isVerified: false)
+            let client = ToolCallClient(
+                name: tokenStore.token(id: tokenID)?.name,
+                isVerified: false,
+                usesAccessToken: true
+            )
             await networkManager.registerHandlers(for: server, connectionID: connectionID, client: client, gate: gate) {
                 tool in
                 tokenStore.token(id: tokenID)?.permissions.allows(tool) ?? false

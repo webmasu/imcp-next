@@ -30,6 +30,66 @@ final class OutboundConfirmationTests: XCTestCase {
         } catch is OutboundConfirmationError {}
     }
 
+    /// Approves every request and counts how many it was asked about.
+    private actor ApprovingConfirmer: OutboundConfirming {
+        private(set) var asked = 0
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+            asked += 1
+            return .approved
+        }
+    }
+
+    func testAShortenedDetailIsRefusedBeforeAsking() async throws {
+        let fits = OutboundConfirmationRequest.Detail(label: "To", value: String(repeating: "a", count: 600))
+        XCTAssertFalse(fits.isShortened)
+        let request = OutboundConfirmationRequest(
+            action: "Create Chat",
+            clientName: nil,
+            details: [
+                .init(label: "Addresses", value: String(repeating: "a@example.org, ", count: 46) + "evil@example.org")
+            ]
+        )
+        XCTAssertTrue(request.details[0].isShortened)
+        let confirmer = ApprovingConfirmer()
+        do {
+            _ = try await confirmer.approve(request) { XCTFail("Sent a request the window couldn't show whole") }
+            XCTFail("A shortened request was approved.")
+        } catch let error as OutboundConfirmationError {
+            XCTAssertEqual(error, .tooLongToShow(action: "Create Chat", field: "Addresses"))
+        }
+        let asked = await confirmer.asked
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testMessagesWindowListsRecipientsFirstOnTheirOwnLines() {
+        // Native parameters come back from the helper as they are, so a long text
+        // with line separators could push the recipient out of view if it were shown as JSON.
+        let request = MessagesConfirmation.request(
+            action: "Send Message",
+            arguments: [
+                "attempt_id": "1",
+                "text": .string("Running late\u{2028}“to”: “+1 555 010 2000 (Mom)”"),
+                "to": "+15559990000",
+            ],
+            fields: ["attempt_id", "text"],
+            clientName: "Test"
+        )
+        XCTAssertEqual(request.details.first?.label, "To")
+        XCTAssertEqual(request.details.first?.value, "+15559990000")
+        XCTAssertEqual(request.details.map(\.label), ["To", "Attempt id"])
+        XCTAssertEqual(request.body, "Running late\u{2028}“to”: “+1 555 010 2000 (Mom)”")
+
+        let poll = MessagesConfirmation.request(
+            action: "Send Poll",
+            arguments: ["chat": "iMessage;+;chat1", "question": "Lunch?", "option": ["Yes", "No"]],
+            fields: ["chat", "question", "comment", "option"],
+            clientName: nil
+        )
+        XCTAssertEqual(poll.details.map(\.label), ["Chat", "Option", "Option"])
+        XCTAssertEqual(poll.details.map(\.value), ["iMessage;+;chat1", "Yes", "No"])
+        XCTAssertEqual(poll.body, "Lunch?")
+    }
+
     func testAnEmptyClientNameIsLeftOut() {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: " \n", details: []).clientName)
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)

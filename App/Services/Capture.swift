@@ -264,6 +264,18 @@ final class CaptureService: NSObject, Service {
             }
             captureSession.addOutput(photoOutput)
 
+            captureSession.startRunning()
+            // Wait in the calling task, so that a cancelled call, such as when iMCP is turned off,
+            // turns the camera off instead of taking the picture.
+            if delay > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    captureSession.stopRunning()
+                    throw error
+                }
+            }
+
             return try await withCheckedThrowingContinuation { continuation in
                 let resumeGate = ResumeGate()
                 let resumeOnce: (Result<Value, Error>, (() async -> Void)?) async -> Void = {
@@ -276,9 +288,8 @@ final class CaptureService: NSObject, Service {
                     continuation.resume(with: result)
                 }
 
-                // The timeout starts before the delay, so it must cover the delay too.
                 let timeoutTask = Task {
-                    try await Task.sleep(for: .seconds(10 + delay))
+                    try await Task.sleep(for: .seconds(10))
                     await resumeOnce(
                         .failure(
                             NSError(
@@ -296,18 +307,7 @@ final class CaptureService: NSObject, Service {
                     )
                 }
 
-                captureSession.startRunning()
-
                 Task { @MainActor in
-                    do {
-                        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-                    } catch {
-                        timeoutTask.cancel()
-                        captureSession.stopRunning()
-                        self.currentPhotoDelegate = nil
-                        await resumeOnce(.failure(error), nil)
-                        return
-                    }
                     // A stopped session can't capture. The timeout answers instead, or already did.
                     guard captureSession.isRunning else { return }
 

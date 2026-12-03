@@ -267,6 +267,9 @@ the window names the signing identifier that the approval dialog showed.
 When a trusted credential admitted it, even for a signed client,
 or when iMCP couldn't verify the client's signature,
 the window gives the name that the client reports.
+A remote client is named after its access token.
+A recipient list or another field too long to show whole is refused before the window appears,
+so the window never shows part of what goes out.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
@@ -1102,7 +1105,7 @@ Run `Scripts/install-contactsjournal.sh`, then enable **Contacts Journal CRM** i
 
 ### BusyContacts
 
-Run `Scripts/install-busycontacts.sh` on the host Mac, then turn on **Settings > BusyContacts** in iMCP Next. Approve macOS access to BusyContacts app data when prompted. `busycontacts_create` and `busycontacts_update` need **Allow tools that make changes** under BusyContacts, which starts off; each can then be turned off on its own.
+Run `Scripts/install-busycontacts.sh` on the host Mac, then turn on **Settings > BusyContacts** in iMCP Next. Approve macOS access to BusyContacts app data when prompted. `busycontacts_create` and `busycontacts_update` need **Allow tools that make changes** under BusyContacts, which starts off; each can then be turned off on its own. Run the installer again after updating iMCP Next, since the phone and card matching run in the installed helper.
 
 | Tool | Use |
 | --- | --- |

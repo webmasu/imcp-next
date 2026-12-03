@@ -309,7 +309,10 @@ extension MailService {
                 scheduledTime: date
             )
             let id = try await self.outboundConfirmer.approve(request) {
-                try await MailSchedule.shared.enqueue(mail, at: date)
+                // The window can stay up for 50 seconds; the person may have turned sending off meanwhile.
+                try ToolSettings.checkWrite("mail_send", of: self)
+                try ToolSettings.checkWrite("mail_schedule", of: self)
+                return try await MailSchedule.shared.enqueue(mail, at: date)
             }
             return ["id": id, "status": "pending"]
         }

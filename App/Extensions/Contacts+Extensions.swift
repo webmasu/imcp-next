@@ -148,13 +148,17 @@ extension CNMutableContact {
         }
     }
 
-    /// Reads `{label: {street, city, …} or null}`. Null or an empty object removes the label.
+    /// Reads `{label: {street, city, …} or null}`. Null removes the label.
+    /// An empty object is refused: it would read as "change nothing", but it named no field to change.
     private static func labeledAddresses(_ value: Value?) throws -> [(label: String, fields: [String: String])] {
         try labeledEntries(value, field: "postalAddresses").map { key, label, entry in
             switch entry {
             case .null:
                 return (label, [:])
             case .object(let data):
+                guard !data.isEmpty else {
+                    throw ToolInputError("postalAddresses.\(key) names no field. Pass null to remove the address.")
+                }
                 var fields: [String: String] = [:]
                 for (name, field) in data.sorted(by: { $0.key < $1.key }) {
                     guard addressFields.contains(name) else {

@@ -9,8 +9,10 @@ import os
 /// there is no "always allow", so one approval never covers a second send.
 ///
 /// The client name and every detail come from outside iMCP,
-/// so each is shown on one line and shortened:
+/// so each is shown on one line:
 /// a client or a group chat's name can't add lines that look like the recipient.
+/// A detail too long to show whole is refused before asking (see `approve`),
+/// so the window never hides part of what goes out.
 /// The body is shown as it will be sent.
 struct OutboundConfirmationRequest: Equatable, Sendable {
     /// What is about to happen, as the window's title and button: "Send Message".
@@ -29,11 +31,14 @@ struct OutboundConfirmationRequest: Equatable, Sendable {
         let value: String
         /// Whether to show `value` in a monospaced font, as for an identifier.
         let isIdentifier: Bool
+        /// Whether `value` had to be shortened to fit, so the window couldn't show all of it.
+        let isShortened: Bool
 
         init(label: String, value: String, isIdentifier: Bool = false, maxLength: Int = 600) {
             self.label = OutboundConfirmationRequest.sanitized(label, maxLength: 40)
             self.value = OutboundConfirmationRequest.sanitized(value, maxLength: maxLength)
             self.isIdentifier = isIdentifier
+            self.isShortened = OutboundConfirmationRequest.sanitized(value, maxLength: .max).count > maxLength
         }
     }
 
@@ -117,6 +122,10 @@ extension OutboundConfirming {
         _ request: OutboundConfirmationRequest,
         then perform: () async throws -> T
     ) async throws -> T {
+        // Asking about a shortened line would let a recipient or text that the person never saw go out.
+        if let detail = request.details.first(where: \.isShortened) {
+            throw OutboundConfirmationError.tooLongToShow(action: request.action, field: detail.label)
+        }
         let answer = await confirm(request)
         // The caller may have been cancelled while the window was up. Check before acting on
         // the answer, so a cancelled call can't still send, and so a cancellation is reported
@@ -140,6 +149,7 @@ enum OutboundConfirmationError: LocalizedError, CustomStringConvertible, Equatab
     case declined(action: String)
     case timedOut(action: String)
     case busy(action: String)
+    case tooLongToShow(action: String, field: String)
 
     var errorDescription: String? {
         switch self {
@@ -149,6 +159,8 @@ enum OutboundConfirmationError: LocalizedError, CustomStringConvertible, Equatab
             "The confirmation for \"\(action)\" timed out after \(OutboundConfirmation.timeout.components.seconds) seconds. Nothing was done."
         case .busy(let action):
             "Another confirmation is waiting in iMCP, and only one is shown at a time, so \"\(action)\" wasn't shown. Try again after the user answers it. Nothing was done."
+        case .tooLongToShow(let action, let field):
+            "\"\(field)\" is too long to show in full when iMCP asks the user about \"\(action)\", so iMCP didn't ask and nothing was done. Shorten it, or split the request."
         }
     }
 

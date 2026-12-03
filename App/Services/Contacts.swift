@@ -67,7 +67,7 @@ private let baseContactProperties: OrderedDictionary<String, JSONSchema> = [
     ),
     "postalAddresses": .object(
         description:
-            "Postal addresses by label: home, work, other or a custom label. Only the labels you pass change. The fields you pass change in the first address with that label, and null removes the label.",
+            "Postal addresses by label: home, work, other or a custom label. Only the labels you pass change. The fields you pass change in the first address with that label, and null removes the label. An empty object is refused.",
         properties: [
             "work": postalAddressSchema,
             "home": postalAddressSchema,
