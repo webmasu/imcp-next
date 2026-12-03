@@ -110,6 +110,10 @@ final class LineFramer: @unchecked Sendable {
 
     private let maximumLength: Int
     private var pending = Data()
+    /// How many bytes at the start of `pending` hold no newline.
+    /// A socket delivers a long message in small chunks (8 KiB on macOS),
+    /// and searching `pending` from its start for each chunk would take quadratic time.
+    private var scanned = 0
 
     init(maximumLength: Int) {
         self.maximumLength = maximumLength
@@ -119,14 +123,17 @@ final class LineFramer: @unchecked Sendable {
     func append(_ data: Data) throws -> [Data] {
         pending.append(data)
         var messages: [Data] = []
-        while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
+        while let newline = pending[(pending.startIndex + scanned)...].firstIndex(of: UInt8(ascii: "\n")) {
             let message = Data(pending[..<newline])
             pending.removeSubrange(...newline)
+            // The search stopped at the first newline, so nothing after it is scanned yet.
+            scanned = 0
             guard message.count <= maximumLength else { throw MessageTooLong() }
             if !message.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) {
                 messages.append(message)
             }
         }
+        scanned = pending.count
         guard pending.count <= maximumLength else { throw MessageTooLong() }
         return messages
     }
