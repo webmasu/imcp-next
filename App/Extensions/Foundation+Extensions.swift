@@ -133,6 +133,31 @@ extension ISO8601DateFormatter {
 }
 
 extension Calendar {
+    /// The bounds of an all-day event from the civil day of `start` read in `startCalendar`
+    /// to the civil day of `end` read in `endCalendar`: midnight and 23:59:59 in `local`.
+    ///
+    /// All-day events float, as the ones the Calendar app makes do,
+    /// so EventKit reads their bounds in the Mac's time zone, not in the zone a request named.
+    static func allDayBounds(
+        start: Date,
+        readIn startCalendar: Calendar,
+        end: Date,
+        readIn endCalendar: Calendar,
+        local: Calendar = .current
+    ) -> (start: Date, end: Date) {
+        func moment(_ date: Date, in calendar: Calendar, hour: Int, minute: Int, second: Int) -> Date {
+            var parts = calendar.dateComponents([.year, .month, .day], from: date)
+            parts.hour = hour
+            parts.minute = minute
+            parts.second = second
+            return local.date(from: parts) ?? date
+        }
+        return (
+            moment(start, in: startCalendar, hour: 0, minute: 0, second: 0),
+            moment(end, in: endCalendar, hour: 23, minute: 59, second: 59)
+        )
+    }
+
     /// Normalizes a start date to ensure it is a date-only date.
     /// - Parameters:
     ///   - date: The date to normalize.

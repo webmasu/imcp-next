@@ -42,8 +42,9 @@ struct ImsgConnection {
         return "imsg \(version) · database ready · bridge \(bridgeReady ? "ready" : "offline")"
     }
 
-    func call(_ method: String, _ params: [String: Value]) async throws -> Value {
+    func call(_ method: String, _ params: [String: Value], catalogDigest: String? = nil) async throws -> Value {
         var request: [String: Value] = ["method": .string(method), "params": .object(params)]
+        if let catalogDigest { request["catalog_sha256"] = .string(catalogDigest) }
         if let folder = UserDefaults.standard.string(forKey: Self.filesFolderKey), !folder.isEmpty {
             request["files_folder"] = .string(folder)
         }

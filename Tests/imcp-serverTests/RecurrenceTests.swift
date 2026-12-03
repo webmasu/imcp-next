@@ -59,6 +59,25 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertEqual(parse("2026-03-10T09:00:00+01:00"), "2026-03-10T08:00:00Z")
     }
 
+    func testAllDayBoundsKeepTheRequestedDaysOnThisMac() throws {
+        func calendar(_ zone: String) throws -> Calendar {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            return calendar
+        }
+        let tokyo = try calendar("Asia/Tokyo")
+        let newYork = try calendar("America/New_York")
+        let stockholm = try calendar("Europe/Stockholm")
+        let formatter = ISO8601DateFormatter()
+        // 24 December in Tokyo starts at 15:00 UTC on the 23rd.
+        let start = try XCTUnwrap(formatter.date(from: "2026-12-23T15:00:00Z"))
+        // 9:00 in New York on 25 December is 14:00 UTC.
+        let end = try XCTUnwrap(formatter.date(from: "2026-12-25T14:00:00Z"))
+        let bounds = Calendar.allDayBounds(start: start, readIn: tokyo, end: end, readIn: newYork, local: stockholm)
+        XCTAssertEqual(formatter.string(from: bounds.start), "2026-12-23T23:00:00Z")
+        XCTAssertEqual(formatter.string(from: bounds.end), "2026-12-25T22:59:59Z")
+    }
+
     func testLocalTimesInDaylightSavingGapsMoveForward() throws {
         func parse(_ text: String, _ zone: String) throws -> String? {
             let zone = try XCTUnwrap(TimeZone(identifier: zone))

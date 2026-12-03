@@ -143,7 +143,7 @@ def main():
         folder = raw.get("files_folder")
         if raw["method"].startswith("catalog."):
             reply = imsg_operations.execute(raw["method"][8:], raw["params"], mode, host, command, exchange, capture,
-                                            folder)
+                                            folder, raw.get("catalog_sha256"))
         else:
             request = validate(raw)
             request["params"] = imsg_operations.confine_files(request["params"], mode, folder)

@@ -40,6 +40,9 @@ env:
 jobs:
     release:
         name: Build, notarize, and publish
+        # The signing secrets and the Developer ID belong to mattt/iMCP.
+        # Forks such as iMCP Next build locally with Scripts/build-local-app.sh.
+        if: github.repository == 'mattt/iMCP'
         runs-on: xcode-27
         timeout-minutes: 60
         steps:

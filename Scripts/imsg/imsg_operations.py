@@ -1,8 +1,13 @@
 """Run the published imsg operations on the selected Mac."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
+import stat
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 # Fields that name a file for imsg to read.
@@ -47,8 +52,36 @@ def names_file(value):
     return False
 
 
+# Exported attachments stay this long for the client to read, then a later export removes them.
+EXPORT_LIFETIME = 24 * 60 * 60
+
+
 def catalog():
     return json.loads((HERE / "imsg-tools.json").read_text())
+
+
+def check_catalog(expected):
+    """Fail when the app's bundled catalog differs from the one installed beside this helper."""
+    if expected is None:
+        return
+    installed = hashlib.sha256((HERE / "imsg-tools.json").read_bytes()).hexdigest()
+    if expected != installed:
+        raise ValueError("The installed imsg helper doesn't match this iMCP build. "
+                         "Run Scripts/install-imsg-connection.sh again.")
+
+
+def prune_exports(root=None, now=None):
+    """Remove this user's attachment export folders that are older than EXPORT_LIFETIME."""
+    root = Path(root or tempfile.gettempdir())
+    now = time.time() if now is None else now
+    for folder in root.glob("imcp-attachment-*"):
+        try:
+            info = folder.lstat()
+            if (stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                    and now - info.st_mtime > EXPORT_LIFETIME):
+                shutil.rmtree(folder)
+        except OSError:
+            continue
 
 
 def cli_arguments(spec, params, fields):
@@ -104,6 +137,7 @@ def attachment(mode, target, path, command, capture):
     elif mode != "local":
         raise ValueError("Unknown imsg mode")
     data = capture(argv, json.dumps(path).encode(), timeout=60, maximum=64*1024*1024)
+    prune_exports()
     folder = Path(tempfile.mkdtemp(prefix="imcp-attachment-"))
     output = folder / Path(path).name
     try:
@@ -116,7 +150,8 @@ def attachment(mode, target, path, command, capture):
     return {"result": {"path": str(output), "bytes": len(data)}}
 
 
-def execute(name, params, mode, target, command, exchange, capture, folder=None):
+def execute(name, params, mode, target, command, exchange, capture, folder=None, digest=None):
+    check_catalog(digest)
     definitions = catalog()
     spec = definitions["tools"].get(name)
     if spec is None:

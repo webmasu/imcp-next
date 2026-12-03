@@ -646,10 +646,10 @@ actor HomeService: Service, HomeBackend {
         )
     }
 
-    /// The pairing that an `imcp://pair` URL started, which later opens of the URL share.
+    /// The pairing that an `imcp-next://pair` URL started, which later opens of the URL share.
     @MainActor private static var urlPairing: Task<Void, Never>?
 
-    /// Opens the pairing window for `imcp://pair`, as Pair… in Settings does,
+    /// Opens the pairing window for `imcp-next://pair`, as Pair… in Settings does,
     /// and reconnects if Home is on.
     /// Repeated opens share one pairing, so one result reconnects at most once.
     @MainActor

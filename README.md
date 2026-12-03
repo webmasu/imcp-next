@@ -890,7 +890,7 @@ In **Settings > Messages**, select a connection, click **Test Connection**, then
 | imsg | Enter the absolute path to an imsg executable installed on this Mac. An empty field checks `/opt/homebrew/bin/imsg`, then `/usr/local/bin/imsg`. The executable runs `rpc` against this Mac's Messages database. Use imsg 0.21.1 for the full tool set documented below. |
 | SSH host | Enter a `Host` alias from the host Mac's `~/.ssh/config`. Configure its user, identity and known host key. iMCP uses noninteractive SSH and runs `/usr/local/bin/imsg rpc` in the guest. Test SSH access with `ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes YOUR_ALIAS /usr/local/bin/imsg --version`. |
 
-`Scripts/install-imsg-connection.sh` installs the host helper and operation catalog in `~/Library/Application Scripts/io.webmasu.iMCP/`. The sandboxed app starts it on demand using `NSUserUnixTask`. It needs Python 3.8 or later at `/usr/bin/python3` on the host. There is no listener to start in the guest. Run the installer again after updating the script.
+`Scripts/install-imsg-connection.sh` installs the host helper and operation catalog in `~/Library/Application Scripts/io.webmasu.iMCP/`. The sandboxed app starts it on demand using `NSUserUnixTask`. It needs Python 3.8 or later at `/usr/bin/python3` on the host. There is no listener to start in the guest. Run the installer again after updating the script or rebuilding iMCP: catalog tools fail with a message to reinstall when the installed catalog differs from the app's.
 
 | MCP tool | imsg RPC | Use |
 | --- | --- | --- |
@@ -903,7 +903,7 @@ Use `messages_capabilities` to check the connected imsg version and its currentl
 
 The **Allow Advanced Sends and Changes in Messages** setting enables the additional mutating tools. Individual tools can then be turned off. A lost connection can follow a committed change. Read back the message or chat before retrying.
 
-To retrieve an image or document, call `messages_history` with `attachments: true`, then pass its `original_path` to `messages_attachment`. The tool copies a downloaded regular file up to 64 MiB into a private temporary folder on the host and returns its path. Remote export requires /usr/bin/python3 on the Messages Mac. Sending with imsg-vm accepts a host path through the wrapper's shared-folder staging. Plain SSH sends use paths on the remote Mac.
+To retrieve an image or document, call `messages_history` with `attachments: true`, then pass its `original_path` to `messages_attachment`. The tool copies a downloaded regular file up to 64 MiB into a private temporary folder on the host and returns its path. A later export removes copies older than a day. Remote export requires /usr/bin/python3 on the Messages Mac. Sending with imsg-vm accepts a host path through the wrapper's shared-folder staging. Plain SSH sends use paths on the remote Mac.
 
 With imsg and imsg-vm, a tool can send a file only from the folder chosen under **Choose folder for files to send** in **Settings > Messages**. This applies to `file`, `photo`, `parts_file` and `format_file`. The host helper resolves symbolic links before it checks the path. Without a folder, sends that name a file fail. Over SSH, the paths name files on the remote Mac and the folder does not apply. `native_params` cannot carry file paths with imsg or imsg-vm.
 

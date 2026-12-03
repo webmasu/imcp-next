@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import hashlib
 import json
 import os
 from unittest import mock
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import unittest
 import tempfile
+import time
 
 script = Path(__file__).resolve().parents[1] / "Scripts/imsg/imcp-imsg"
 loader = importlib.machinery.SourceFileLoader("imcp_imsg", str(script))
@@ -107,6 +109,33 @@ class ImsgConnectionTests(unittest.TestCase):
                 ops.execute("send_attachment", {"chat": "c", "file": str(inside)}, "local", "/test",
                             lambda *_: ["/test/imsg", "rpc"], None, capture, str(folder))
                 self.assertIn("--file=" + resolved, capture.call_args.args[0])
+
+    def test_catalog_digest_and_stale_exports(self):
+        ops = imsg.imsg_operations
+        bundled = script.parents[2] / "App/Services/imsg-tools.json"
+        # The helper reads imsg-tools.json beside itself; point it at the bundled copy.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ops, "HERE", Path(tmp)):
+            (Path(tmp) / "imsg-tools.json").write_bytes(bundled.read_bytes())
+            ops.check_catalog(None)
+            ops.check_catalog(hashlib.sha256(bundled.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "install-imsg-connection"):
+                ops.check_catalog("0" * 64)
+            with self.assertRaisesRegex(ValueError, "install-imsg-connection"):
+                ops.execute("account", {}, "local", "", imsg.command, None, None, None, "0" * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old, new, other = (root / "imcp-attachment-old"), (root / "imcp-attachment-new"), (root / "keep-me")
+            for folder in (old, new, other):
+                folder.mkdir()
+                (folder / "a.jpg").write_bytes(b"x")
+            (root / "imcp-attachment-link").symlink_to(other)
+            stale = time.time() - ops.EXPORT_LIFETIME - 60
+            for path in (old, other):
+                os.utime(path, (stale, stale))
+            ops.prune_exports(root)
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists() and other.exists() and (other / "a.jpg").exists())
+            self.assertTrue((root / "imcp-attachment-link").is_symlink())
 
     def test_attachment_export_checks_directory_and_symlinks(self):
         with tempfile.TemporaryDirectory() as tmp:

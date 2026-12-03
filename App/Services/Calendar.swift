@@ -431,24 +431,14 @@ final class CalendarService: Service {
 
             guard endDate >= startDate else { throw ToolInputError("End date precedes start date.") }
             if let zone { event.timeZone = zone }
-            // For all-day events, ensure we use local midnight
+            // An all-day event covers the days the request names, in its zone,
+            // and floats like the all-day events Calendar makes.
             if case .bool(true) = arguments["isAllDay"] {
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: startDate
-                )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents([.year, .month, .day], from: endDate)
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
+                let bounds = Calendar.allDayBounds(start: startDate, readIn: calendar, end: endDate, readIn: calendar)
+                event.startDate = bounds.start
+                event.endDate = bounds.end
                 event.isAllDay = true
+                event.timeZone = nil
             } else {
                 event.startDate = startDate
                 event.endDate = endDate
@@ -1020,6 +1010,9 @@ final class CalendarService: Service {
             let zone = try Self.requestedTimeZone(arguments)
             var eventCalendar = Calendar.current
             eventCalendar.timeZone = zone ?? .current
+            // The zone that the event's current dates are shown in: its own, or this Mac's when it floats.
+            var storedCalendar = Calendar.current
+            if let stored = event.timeZone { storedCalendar.timeZone = stored }
             var newStartDate: Date? = nil
             switch arguments["start"] {
             case nil: break
@@ -1282,25 +1275,19 @@ final class CalendarService: Service {
                 effectiveIsAllDay = event.isAllDay
             }
             if effectiveIsAllDay {
-                let calendar = eventCalendar
-                var startComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.startDate
+                // A new bound names its day in the requested zone; an unchanged one keeps the day it shows.
+                let bounds = Calendar.allDayBounds(
+                    start: event.startDate,
+                    readIn: newStartDate == nil ? storedCalendar : eventCalendar,
+                    end: event.endDate,
+                    readIn: newEndDate == nil ? storedCalendar : eventCalendar
                 )
-                startComponents.hour = 0
-                startComponents.minute = 0
-                startComponents.second = 0
-
-                var endComponents = calendar.dateComponents(
-                    [.year, .month, .day],
-                    from: event.endDate
-                )
-                endComponents.hour = 23
-                endComponents.minute = 59
-                endComponents.second = 59
-
-                event.startDate = calendar.date(from: startComponents)!
-                event.endDate = calendar.date(from: endComponents)!
+                event.startDate = bounds.start
+                event.endDate = bounds.end
+                event.timeZone = nil
+            } else if event.timeZone == nil, case .bool(false) = arguments["isAllDay"] {
+                // A former all-day event gets a zone, like any timed event iMCP makes.
+                event.timeZone = eventCalendar.timeZone
             }
             if case .bool(let isAllDay) = arguments["isAllDay"] {
                 event.isAllDay = isAllDay

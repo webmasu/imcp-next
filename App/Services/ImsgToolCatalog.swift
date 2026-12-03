@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import JSONSchema
 import OrderedCollections
@@ -18,12 +19,14 @@ enum ImsgToolCatalog {
         let tools: [String: Operation]
     }
 
-    private static let catalog: Catalog? = {
-        guard let url = Bundle.main.url(forResource: "imsg-tools", withExtension: "json"),
-            let data = try? Data(contentsOf: url)
-        else { return nil }
-        return try? JSONDecoder().decode(Catalog.self, from: data)
-    }()
+    private static let data: Data? = Bundle.main.url(forResource: "imsg-tools", withExtension: "json")
+        .flatMap { try? Data(contentsOf: $0) }
+
+    private static let catalog: Catalog? = data.flatMap { try? JSONDecoder().decode(Catalog.self, from: $0) }
+
+    /// The SHA-256 of the bundled catalog. The helper compares it with its installed copy,
+    /// so a helper left from another build reports that it needs installing again.
+    static let digest: String? = data.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
 
     static var tools: [Tool] {
         guard let catalog else { return [] }
@@ -68,7 +71,7 @@ enum ImsgToolCatalog {
                 guard operation.read || UserDefaults.standard.bool(forKey: changesKey) else {
                     throw LocalScriptError(message: "Enable Advanced Sends and Changes in Settings > Messages.")
                 }
-                return try await ImsgConnection.current.call("catalog." + key, args)
+                return try await ImsgConnection.current.call("catalog." + key, args, catalogDigest: digest)
             }
         }
     }
