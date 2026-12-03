@@ -8,9 +8,8 @@ import Foundation
 /// so Notes stores it as it stores anything else that it makes.
 /// Upstream iMCP only creates there.
 /// Editing an existing note through scripting is known to drop attachments, checklists, links, and tags
-/// without an error. iMCP Next adds `notes_update` (see `NotesActions.swift`), which refuses
-/// locked notes and notes with attachments, tables or other embedded items,
-/// but can still drop checklist and link formatting.
+/// without an error. iMCP Next adds `notes_update` (see `NotesActions.swift`), which therefore refuses
+/// locked notes and notes with attachments, tables, other embedded items, checklists or links.
 ///
 /// The tools change things, so they are offered only while "Allow tools that make changes" is on for Notes
 /// (see `ServiceWrites`), which starts off.
@@ -21,7 +20,7 @@ extension NotesService {
                 runner: AppleNotesScriptRunner(),
                 resolver: DatabaseIdentifierResolver(service: self)
             )
-            // iMCP Next: show a note, and replace the body of a note without embedded items.
+            // iMCP Next: show a note, and replace the body of a note without embedded items, checklists or links.
             + [openNote, updateNote]
     }
 

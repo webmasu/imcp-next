@@ -53,6 +53,23 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(traits.wordCount, 2 + 3 + 1)
     }
 
+    /// notes_update refuses a note whose traits include a checklist or a link, because scripting can't write
+    /// either back, so each has to be found in a note that holds nothing else.
+    func testTraitsFindChecklistsAndTextLinksOnTheirOwn() {
+        let refused: Set<NoteFeature> = [.checklist, .link]
+        let checklist = Content(paragraphs: [
+            Paragraph(style: .init(kind: .checklist), runs: [Run(text: "Passport")])
+        ])
+        let linked = Content(paragraphs: [Paragraph(runs: [Run(text: "docs", link: "https://example.com/docs")])])
+        let plain = Content(paragraphs: [
+            Paragraph(style: .init(kind: .title), runs: [Run(text: "Trip plan")]),
+            Paragraph(runs: [Run(text: "Book a hotel")]),
+        ])
+        XCTAssertEqual(NoteTraits(content: checklist).features.intersection(refused), [.checklist])
+        XCTAssertEqual(NoteTraits(content: linked).features.intersection(refused), [.link])
+        XCTAssertTrue(NoteTraits(content: plain).features.isDisjoint(with: refused))
+    }
+
     func testFilterAppliesEveryCondition() {
         let traits = NoteTraits(content: sample)
         // Tags come from the database's tag records, the same ones `keywords` uses.

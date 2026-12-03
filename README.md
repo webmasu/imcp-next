@@ -89,7 +89,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/notes.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Notes</strong></td>
-    <td>Search notes by text, tag, folder, date, pinned state, or what they contain (checklists, tables, links, attachments), and read them as Markdown. List accounts, folders, attachments, and counts. With "Allow tools that make changes" on, create notes and folders, open notes in Notes, and replace the contents of unlocked notes without embedded items.</td>
+    <td>Search notes by text, tag, folder, date, pinned state, or what they contain (checklists, tables, links, attachments), and read them as Markdown. List accounts, folders, attachments, and counts. With "Allow tools that make changes" on, create notes and folders, open notes in Notes, and replace the contents of unlocked notes without embedded items, checklists, or links.</td>
   </tr>
   <tr>
     <th width="48">
@@ -420,8 +420,12 @@ Reminder list creation, renaming and `reminders_lists_update` accept `color` as 
 
 `shortcuts_list` accepts `folder` and `details`. Use `shortcuts_folders` to discover folders and
 `shortcuts_open` to open a shortcut in the editor. In Settings → Shortcuts, choose a folder
-for `shortcuts_run` file inputs and outputs. Supply absolute paths in `inputPath` and
-`outputPath`. The output path must be new. Text input and output remain available.
+for `shortcuts_run` file inputs and outputs. Supply absolute paths inside that folder in
+`inputPath` and `outputPath`; iMCP refuses other paths, including ones that lead out of the
+folder through a symbolic link. The output path must be a new file in a folder that exists.
+Once the shortcut has run, a missing output is reported in `note` and a failed copy in
+`outputError` instead of as an error, so a client doesn't run the shortcut again.
+Text input and output need no folder.
 
 ### Choose which calendars clients can see
 
@@ -1238,16 +1242,19 @@ Every `notes_fetch` call, whatever its filters, examines at most 2,000 notes,
 and returns a `nextCursor` to continue when it stops before filling the page.
 
 The Notes service can also create notes and folders,
+show a note in the Notes app, and replace the body of a note,
 but only while **Allow tools that make changes** is on in iMCP's Notes settings, where it is off by default.
-These tools (`notes_create` and `notes_create_folder`)
-ask the Notes app to make the note or folder with its own scripting interface,
-so Notes stores it as it stores anything else that it makes.
+These tools (`notes_create`, `notes_create_folder`, `notes_open`, and `notes_update`)
+ask the Notes app to do the work with its own scripting interface,
+so Notes stores what they make as it stores anything else that it makes.
 They need Automation permission for Notes,
 which macOS asks you for the first time.
-iMCP never edits, moves, or deletes a note that exists:
-scripting rewrites a note's whole body,
+Scripting rewrites a note's whole body,
 and doing that to a note with attachments, checklists, links, or tags
 silently drops them.
+So `notes_update` refuses locked notes
+and notes with attachments, tables, tags, mentions, note links, checklists, or links,
+and iMCP never moves or deletes a note.
 Even a new note keeps less than you might write,
 because Notes drops what it can't store:
 
