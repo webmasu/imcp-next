@@ -153,12 +153,13 @@ struct ClientAdmission: Equatable, Sendable {
     /// For a verified signature, the name is the signing identifier,
     /// which the approval dialog, the "Client Connected" notification, and Settings show.
     /// Otherwise it's `reportedName`, the name that the client sends in its `initialize` request,
-    /// which any process can choose.
+    /// which any process can choose; it's sanitized like the approval dialog's name,
+    /// so that it can't add lines or reorder text in a window or notification.
     func toolCallClient(reportedName: String?) -> ToolCallClient {
         if let verifiedIdentifier {
             ToolCallClient(name: verifiedIdentifier, isVerified: true)
         } else {
-            ToolCallClient(name: reportedName, isVerified: false)
+            ToolCallClient(name: reportedName.map(ClientName.sanitized), isVerified: false)
         }
     }
 }

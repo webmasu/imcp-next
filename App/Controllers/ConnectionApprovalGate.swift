@@ -1,6 +1,6 @@
 import MCP
 
-/// The approval state of one MCP connection.
+/// The approval state of one MCP connection, and the requests in progress on it.
 ///
 /// The SDK runs each request in its own task
 /// and returns from `Server.start(transport:initializeHook:)`
@@ -8,6 +8,12 @@ import MCP
 /// A client can send other requests before `initialize`,
 /// or while its `initialize` waits for the user to decide.
 /// The gate records the decision so that handlers can refuse those requests.
+///
+/// The SDK cancels a request's task only when the client sends `notifications/cancelled`,
+/// not when the client disconnects or the server stops.
+/// The gate runs each approved request in a task that ``close()`` and ``cancelRequests()`` cancel,
+/// so that a tool call still waiting to run, such as on the AppleScript queue,
+/// doesn't run for a client that left or while iMCP is turned off.
 actor ConnectionApprovalGate {
     private enum State {
         case pending
@@ -17,6 +23,10 @@ actor ConnectionApprovalGate {
     }
 
     private var state = State.pending
+    /// Cancels each request in progress, by request number.
+    private var requests: [Int: @Sendable () -> Void] = [:]
+    private var nextRequest = 0
+    private var isClosed = false
 
     /// Asks for a decision on the first `initialize` of the connection.
     ///
@@ -58,6 +68,40 @@ actor ConnectionApprovalGate {
     func requireApproval() throws {
         guard isApproved else {
             throw MCPError.invalidRequest("Connection is not approved")
+        }
+    }
+
+    /// Runs `operation` as one of the connection's requests,
+    /// in a task that ``close()`` and ``cancelRequests()`` cancel.
+    /// Cancelling the calling task, as the SDK does for `notifications/cancelled`, cancels it too.
+    ///
+    /// - Throws: `MCPError.connectionClosed` after ``close()``, or what `operation` throws.
+    func run<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        guard !isClosed else { throw MCPError.connectionClosed }
+        let id = nextRequest
+        nextRequest += 1
+        let task = Task { try await operation() }
+        requests[id] = { task.cancel() }
+        defer { requests[id] = nil }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Cancels the requests in progress and refuses later ones. Call it when the connection closes.
+    func close() {
+        isClosed = true
+        cancelRequests()
+    }
+
+    /// Cancels the requests in progress, such as when iMCP is turned off.
+    /// A tool call stops where it checks for cancellation,
+    /// as `NSAppleScript.execute` does right before its script starts.
+    func cancelRequests() {
+        for cancel in requests.values {
+            cancel()
         }
     }
 }
@@ -133,7 +177,8 @@ extension MCP.Server {
     }
 
     /// Registers a handler that refuses requests
-    /// until the user approves the connection.
+    /// until the user approves the connection,
+    /// and that the gate cancels when the connection closes.
     @discardableResult
     func withApprovedMethodHandler<M: Method>(
         _ type: M.Type,
@@ -142,7 +187,7 @@ extension MCP.Server {
     ) -> Self {
         withMethodHandler(type) { parameters in
             try await gate.requireApproval()
-            return try await handler(parameters)
+            return try await gate.run { try await handler(parameters) }
         }
     }
 }

@@ -197,6 +197,65 @@ final class ConnectionApprovalGateTests: XCTestCase {
 
         await server.stop()
     }
+
+    /// The SDK doesn't cancel a request when its client disconnects,
+    /// so closing the gate cancels it, and the gate refuses the requests that arrive later.
+    func testClosingTheGateCancelsItsRequestsAndRefusesLaterOnes() async throws {
+        let connection = try await WaitingConnection()
+        try await connection.client.send(id: "wait", method: CallTool.name, params: ["name": "wait"])
+        await connection.waitUntilStarted()
+
+        await connection.gate.close()
+        let waited = try await connection.client.text(id: "wait")
+        XCTAssertEqual(waited, "cancelled")
+
+        try await connection.client.send(id: "later", method: CallTool.name, params: ["name": "probe"])
+        try await connection.client.assertError(id: "later", code: MCPError.connectionClosed.code)
+
+        await connection.server.stop()
+    }
+
+    /// Turning iMCP off cancels the calls in progress, and the connection stays open.
+    func testCancellingRequestsKeepsTheConnectionOpen() async throws {
+        let connection = try await WaitingConnection()
+        try await connection.client.send(id: "wait", method: CallTool.name, params: ["name": "wait"])
+        await connection.waitUntilStarted()
+
+        await connection.gate.cancelRequests()
+        let waited = try await connection.client.text(id: "wait")
+        XCTAssertEqual(waited, "cancelled")
+
+        try await connection.client.send(id: "later", method: CallTool.name, params: ["name": "probe"])
+        let later = try await connection.client.text(id: "later")
+        XCTAssertEqual(later, "done")
+
+        await connection.server.stop()
+    }
+
+    /// The gate runs a request in a task of its own,
+    /// and a client's `notifications/cancelled` still reaches it.
+    func testClientCancellationReachesTheRequest() async throws {
+        let connection = try await WaitingConnection()
+        try await connection.client.send(id: "wait", method: CallTool.name, params: ["name": "wait"])
+        await connection.waitUntilStarted()
+
+        try await connection.client.notify(method: CancelledNotification.name, params: ["requestId": "wait"])
+        let waited = try await connection.client.text(id: "wait")
+        XCTAssertEqual(waited, "cancelled")
+
+        await connection.server.stop()
+    }
+
+    /// An unverified client chooses its name,
+    /// so its tool calls get the name on one line, as the approval dialog shows names.
+    func testUnverifiedToolCallNamesAreSanitized() {
+        let unverified = ClientAdmission(verifiedIdentifier: nil)
+        XCTAssertEqual(
+            unverified.toolCallClient(reportedName: "Claude\nCode\u{202E}"),
+            ToolCallClient(name: "Claude Code", isVerified: false)
+        )
+        XCTAssertNil(unverified.toolCallClient(reportedName: nil).name)
+    }
 }
 
 private let initializeParameters: [String: Any] = [
@@ -254,6 +313,47 @@ private struct Connection {
         let calls = await calls.value
         XCTAssertEqual(registrations, 0, "Expected no handlers after \(id)", file: file, line: line)
         XCTAssertEqual(calls, 0, "Expected no tool calls after \(id)", file: file, line: line)
+    }
+}
+
+/// An approved connection whose `wait` tool runs until it is cancelled
+/// and then returns "cancelled". Other tools return "done".
+private struct WaitingConnection {
+    let server: MCP.Server
+    let gate = ConnectionApprovalGate()
+    let client: RawClient
+    private let started: AsyncStream<Void>
+
+    init() async throws {
+        let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+        let server = MCP.Server(name: "test", version: "1.0")
+        let gate = gate
+        let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+        await server.withApprovedMethodHandler(CallTool.self, gate: gate) { parameters in
+            var text = "done"
+            if parameters.name == "wait" {
+                startedContinuation.yield()
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                    text = "finished"
+                } catch {
+                    text = "cancelled"
+                }
+            }
+            return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)])
+        }
+        try await gate.approve { true }
+        try await server.start(transport: serverTransport)
+
+        self.server = server
+        self.started = started
+        self.client = try await RawClient(transport: clientTransport)
+    }
+
+    /// Returns once a `wait` call has started.
+    func waitUntilStarted() async {
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
     }
 }
 
@@ -316,6 +416,18 @@ private final class RawClient {
     func send(id: String, method: String, params: [String: Any] = [:]) async throws {
         let request: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         try await transport.send(JSONSerialization.data(withJSONObject: request))
+    }
+
+    func notify(method: String, params: [String: Any] = [:]) async throws {
+        let notification: [String: Any] = ["jsonrpc": "2.0", "method": method, "params": params]
+        try await transport.send(JSONSerialization.data(withJSONObject: notification))
+    }
+
+    /// Returns the text of the first content item of the result for `id`.
+    func text(id: String, file: StaticString = #filePath, line: UInt = #line) async throws -> String? {
+        let result = try await assertResult(id: id, file: file, line: line)
+        let content = result?["content"] as? [[String: Any]]
+        return content?.first?["text"] as? String
     }
 
     func assertError(

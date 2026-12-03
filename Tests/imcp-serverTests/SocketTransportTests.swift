@@ -84,6 +84,23 @@ final class SocketTransportTests: XCTestCase {
         XCTAssertThrowsError(try framer.append(Data("abcde".utf8)))
     }
 
+    /// A socket delivers a long message in 8 KiB chunks.
+    /// Searching all the pending bytes for each chunk took about 10 s for 8 MiB, even optimized.
+    func testFramerHandlesLongMessagesInSmallChunks() throws {
+        let length = 8 * 1024 * 1024
+        let chunk = Data(repeating: UInt8(ascii: "a"), count: 8 * 1024)
+        let framer = LineFramer(maximumLength: SocketTransport.maximumMessageLength)
+        let start = ContinuousClock.now
+        for _ in 0 ..< (length / chunk.count) {
+            XCTAssertEqual(try framer.append(chunk), [])
+        }
+        let messages = try framer.append(Data("\n{}\nb".utf8))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+
+        XCTAssertEqual(messages.map(\.count), [length, 2])
+        XCTAssertEqual(try framer.append(Data("c\n".utf8)), [Data("bc".utf8)])
+    }
+
     private func socketPair() throws -> (Int32, Int32) {
         var descriptors: [Int32] = [0, 0]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
