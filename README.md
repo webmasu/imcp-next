@@ -418,8 +418,12 @@ Reminder list creation, renaming and `reminders_lists_update` accept `color` as 
 
 `shortcuts_list` accepts `folder` and `details`. Use `shortcuts_folders` to discover folders and
 `shortcuts_open` to open a shortcut in the editor. In Settings → Shortcuts, choose a folder
-for `shortcuts_run` file inputs and outputs. Supply absolute paths in `inputPath` and
-`outputPath`. The output path must be new. Text input and output remain available.
+for `shortcuts_run` file inputs and outputs. Supply absolute paths inside that folder in
+`inputPath` and `outputPath`; iMCP refuses other paths, including ones that lead out of the
+folder through a symbolic link. The output path must be a new file in a folder that exists.
+Once the shortcut has run, a missing output is reported in `note` and a failed copy in
+`outputError` instead of as an error, so a client doesn't run the shortcut again.
+Text input and output need no folder.
 
 ### Choose which calendars clients can see
 

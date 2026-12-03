@@ -44,8 +44,13 @@ final class ShortcutsService: Service {
             inputSchema: .object(
                 properties: [
                     "name": .string(), "input": .string(description: "Text input, mutually exclusive with inputPath."),
-                    "inputPath": .string(description: "Absolute path to a readable file."),
-                    "outputPath": .string(description: "Absolute path for a new output file. Omit for text output."),
+                    "inputPath": .string(
+                        description: "Absolute path to a file inside the folder chosen in iMCP's Shortcuts settings."
+                    ),
+                    "outputPath": .string(
+                        description:
+                            "Absolute path for a new file inside the folder chosen in iMCP's Shortcuts settings. Omit for text output."
+                    ),
                 ],
                 required: ["name"],
                 additionalProperties: false
@@ -62,6 +67,12 @@ final class ShortcutsService: Service {
             }
             let grant = (inputPath != nil || outputPath != nil) ? try ShortcutFiles.access() : nil
             defer { grant?.stopAccessingSecurityScopedResource() }
+            // Check every path before the shortcut runs, because its actions can't be undone afterwards.
+            var source: URL?
+            if let grant {
+                source = try inputPath.map { try ShortcutFiles.input($0, inside: grant) }
+                if let outputPath { _ = try ShortcutFiles.output(outputPath, inside: grant) }
+            }
             let dir = try Self.temporaryDirectory()
             defer { try? FileManager.default.removeItem(at: dir) }
             // Preserve the requested extension so Shortcuts exports the correct type.
@@ -70,13 +81,9 @@ final class ShortcutsService: Service {
             let file = output.appendingPathComponent(
                 outputPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "output.txt"
             )
-            if let outputPath, FileManager.default.fileExists(atPath: outputPath) {
-                throw ToolInputError("The output file already exists.")
-            }
             var options = ["run", "--output-path", file.path]
-            if let inputPath {
+            if let source {
                 // The command runs separately from the process holding the folder bookmark.
-                let source = URL(fileURLWithPath: inputPath).resolvingSymlinksInPath()
                 guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                     throw ToolInputError("inputPath must identify a regular file.")
                 }
@@ -92,9 +99,21 @@ final class ShortcutsService: Service {
             }
             _ = try await Self.command(options + ["--", name])
             var result: [String: Value] = ["success": true, "shortcut": .string(name)]
-            if let outputPath {
-                try FileManager.default.copyItem(at: file, to: URL(fileURLWithPath: outputPath))
-                result["outputPath"] = .string(outputPath)
+            if let outputPath, let grant {
+                // The shortcut has run, so a problem with its output is reported, not thrown:
+                // a client that saw an error would run the shortcut again.
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    result["note"] = .string("The shortcut returned no output, so no file was written.")
+                } else {
+                    do {
+                        // Checked again, because the folder can change while the shortcut runs.
+                        let destination = try ShortcutFiles.output(outputPath, inside: grant)
+                        try FileManager.default.copyItem(at: file, to: destination)
+                        result["outputPath"] = .string(outputPath)
+                    } catch {
+                        result["outputError"] = .string(error.localizedDescription)
+                    }
+                }
             } else if let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty {
                 result["output"] = .string(text)
             }
