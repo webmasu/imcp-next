@@ -9,21 +9,39 @@ private let mailDirectoryBookmarkKey = "me.mattt.iMCP.mailDirectoryBookmark"
 private let defaultLimit = 30
 private let maximumLimit = 100
 
+// The test target compiles the Mail sources without the app's windows,
+// so there the default declines and tests pass their own confirmer.
+#if canImport(XCTest)
+    private struct DecliningConfirmer: OutboundConfirming {
+        func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer { .declined }
+    }
+    private let defaultOutboundConfirmer: any OutboundConfirming = DecliningConfirmer()
+#else
+    private let defaultOutboundConfirmer: any OutboundConfirming = MacOutboundConfirmer()
+#endif
+
 final class MailService: NSObject, Service, NSOpenSavePanelDelegate, Sendable {
     static let shared = MailService()
 
     /// The Mail folder to read when no folder is bookmarked.
     private let mailDirectoryURL: URL
 
+    /// Asks the person before `mail_send` sends and before `mail_schedule` queues a message.
+    let outboundConfirmer: any OutboundConfirming
+
     /// The store for the most recently resolved Mail folder URL.
     /// A store runs one operation at a time, so concurrent reads wait their turn.
     private let currentStore = OSAllocatedUnfairLock<Envelope.Store?>(initialState: nil)
 
     /// Creates a service for a Mail folder.
-    /// - Parameter mailDirectoryURL: The Mail folder to read when no folder is bookmarked.
-    ///   The default is `~/Library/Mail`.
-    init(mailDirectoryURL: URL? = nil) {
+    /// - Parameters:
+    ///   - mailDirectoryURL: The Mail folder to read when no folder is bookmarked.
+    ///     The default is `~/Library/Mail`.
+    ///   - outboundConfirmer: What asks the person before mail goes out.
+    ///     The default shows iMCP's confirmation window.
+    init(mailDirectoryURL: URL? = nil, outboundConfirmer: (any OutboundConfirming)? = nil) {
         self.mailDirectoryURL = mailDirectoryURL ?? defaultMailDirectoryURL
+        self.outboundConfirmer = outboundConfirmer ?? defaultOutboundConfirmer
     }
 
     var isActivated: Bool {

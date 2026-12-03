@@ -5,7 +5,7 @@ extension MailService {
     var sendMail: Tool {
         Tool(
             name: "mail_send",
-            description: "Send an email immediately through Apple Mail.",
+            description: "Send an email through Apple Mail after the user confirms it in iMCP.",
             inputSchema: .object(
                 properties: OutgoingMail.fields,
                 required: ["to", "subject", "body"],
@@ -13,7 +13,13 @@ extension MailService {
             ),
             annotations: .init(title: "Send Mail", destructiveHint: true, openWorldHint: true)
         ) { args in
-            try await OutgoingMail(args).send()
+            let mail = try OutgoingMail(args)
+            // Check the sender first, so the person is never asked about mail that can't go out.
+            try await mail.verifySender()
+            let request = mail.confirmationRequest(action: "Send Mail", clientName: ToolCallContext.clientName)
+            try await self.outboundConfirmer.approve(request) {
+                try await mail.send()
+            }
             return ["acceptedByMail": true]
         }
     }
@@ -106,26 +112,40 @@ extension MailService {
                 }
                 return id
             }
+            let isBatch = args["ids"] != nil
             // Resolve every stable identity in one snapshot before changing Mail.
+            // In a batch, a message that moved or can't be verified gets its own outcome,
+            // and the others are still changed.
             let targets = try await self.withStore { store in
                 try await store.withSnapshot { snapshot in
                     let mailboxes = try snapshot.mailboxes()
-                    return try ids.map { id in
-                        let record = try snapshot.record(for: id)
-                        let mailbox = mailboxes.first { $0.id.rowID == id.mailboxID }
-                        let header = record.messageID.flatMap {
-                            $0.contains("@") ? $0.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) : nil
+                    // Each id gives its header and account, or the reason it couldn't be resolved.
+                    return try ids.map { id -> (Envelope.Message.Identifier, String, String, String?) in
+                        do {
+                            let record = try snapshot.record(for: id)
+                            let mailbox = mailboxes.first { $0.id.rowID == id.mailboxID }
+                            let header = record.messageID.flatMap {
+                                $0.contains("@") ? $0.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) : nil
+                            }
+                            guard header != nil || mailbox?.account != nil else {
+                                throw ToolInputError("Mail could not verify the account or message identity.")
+                            }
+                            return (id, header ?? "", mailbox?.account?.id ?? "", nil)
+                        } catch let error where isBatch && Self.concernsOneMessage(error) {
+                            return (id, "", "", MailToolError(underlying: error).localizedDescription)
                         }
-                        guard header != nil || mailbox?.account != nil else {
-                            throw ToolInputError("Mail could not verify the account or message identity.")
-                        }
-                        return (id, header ?? "", mailbox?.account?.id ?? "")
                     }
                 }
             }
             var outcomes: [Value] = []
-            for (id, header, account) in targets {
+            for (id, header, account, failure) in targets {
                 try Task.checkCancellation()
+                if let failure {
+                    outcomes.append(
+                        .object(["id": .string(id.description), "updated": false, "error": .string(failure)])
+                    )
+                    continue
+                }
                 do {
                     try await Self.setRead(read, row: String(id.rowID), header: header, account: account)
                     outcomes.append(.object(["id": .string(id.description), "updated": true]))
@@ -140,6 +160,15 @@ extension MailService {
                 }
             }
             return args["ids"] == nil ? Value.bool(true) : .array(outcomes)
+        }
+    }
+
+    /// Whether an error from resolving one id of a `mail_mark` batch concerns only that message.
+    /// Others, such as an unreadable index, apply to every id, so they fail the whole call.
+    private static func concernsOneMessage(_ error: any Error) -> Bool {
+        switch error {
+        case Envelope.MailError.messageNotFound, is ToolInputError: true
+        default: false
         }
     }
 

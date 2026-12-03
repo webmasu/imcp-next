@@ -2,6 +2,7 @@ import Foundation
 import Envelope
 import SQLite3
 import XCTest
+import os
 
 final class MailTests: XCTestCase {
     func testPersistentScheduleCancelsAndDoesNotRetryUnconfirmedMail() async throws {
@@ -14,11 +15,14 @@ final class MailTests: XCTestCase {
         let pending = try await original.enqueue(mail, at: due)
         let reopened = MailSchedule(directory: directory)
         try await reopened.cancel(cancelled)
-        let tooEarly = try await original.deliverNext { _ in XCTFail("Sent early") }
+        let tooEarly = try await original.deliverNext(isEnabled: { true }) { _, _ in XCTFail("Sent early") }
         XCTAssertFalse(tooEarly)
-        let claimed = try await reopened.deliverNext(now: due) { _ in throw URLError(.timedOut) }
+        let claimed = try await reopened.deliverNext(now: due, isEnabled: { true }) { _, beforeSending in
+            try beforeSending()
+            throw URLError(.timedOut)
+        }
         XCTAssertTrue(claimed)
-        let again = try await original.deliverNext(now: due) { _ in XCTFail("Claimed twice") }
+        let again = try await original.deliverNext(now: due, isEnabled: { true }) { _, _ in XCTFail("Claimed twice") }
         XCTAssertFalse(again)
         let rows = try await original.list()
         XCTAssertEqual(rows.first { $0["id"] == .string(cancelled) }?["status"], "cancelled")
@@ -33,29 +37,100 @@ final class MailTests: XCTestCase {
             "from": "me@example.org", "to": ["test@example.org"], "subject": "Fixture", "body": "Body",
         ])
         let due = Date.now.addingTimeInterval(3600)
-        let failed = try await queue.enqueue(mail, at: due)
-        let claimed = try await queue.deliverNext(now: due) { _ in
-            throw NSAppleScript.ExecutionError(number: OutgoingMail.senderMismatch, message: "No such sender.")
+        // The sender check, and anything else before the send command, proves nothing was sent.
+        for number in [OutgoingMail.senderMismatch, OutgoingMail.failedBeforeSending] {
+            let failed = try await queue.enqueue(mail, at: due)
+            let claimed = try await queue.deliverNext(now: due, isEnabled: { true }) { _, beforeSending in
+                try beforeSending()
+                throw NSAppleScript.ExecutionError(number: number, message: "Not sent.")
+            }
+            XCTAssertTrue(claimed)
+            let row = try await queue.list(status: "failed").first
+            XCTAssertEqual(row?["id"], .string(failed))
+            XCTAssertEqual(row?["message"]?.objectValue?["body"], "Body")
+            XCTAssertEqual(row?["message"]?.objectValue?["from"], "me@example.org")
+            let notRetried = try await queue.deliverNext(now: due, isEnabled: { true }) { _, _ in
+                XCTFail("Retried a failed message")
+            }
+            XCTAssertFalse(notRetried)
+            let removed = try await queue.change(["status": "failed"], delete: true)
+            XCTAssertEqual(removed, [failed])
         }
-        XCTAssertTrue(claimed)
-        let row = try await queue.list(status: "failed").first
-        XCTAssertEqual(row?["id"], .string(failed))
-        XCTAssertEqual(row?["message"]?.objectValue?["body"], "Body")
-        XCTAssertEqual(row?["message"]?.objectValue?["from"], "me@example.org")
-        let notRetried = try await queue.deliverNext(now: due) { _ in XCTFail("Retried a failed message") }
-        XCTAssertFalse(notRetried)
-        let removed = try await queue.change(["status": "failed"], delete: true)
-        XCTAssertEqual(removed, [failed])
 
-        // A task cancelled before its script runs leaves the message due.
+        // A task cancelled before its script runs leaves the message due,
+        // whether or not the script had reached the head of the queue.
         let resumed = try await queue.enqueue(mail, at: due)
+        for claims in [false, true] {
+            do {
+                _ = try await queue.deliverNext(now: due, isEnabled: { true }) { _, beforeSending in
+                    if claims { try beforeSending() }
+                    throw CancellationError()
+                }
+                XCTFail("Cancellation was not passed on.")
+            } catch is CancellationError {}
+            let waiting = try await queue.list(status: "pending").first
+            XCTAssertEqual(waiting?["id"], .string(resumed))
+            XCTAssertNil(waiting?["message"])
+        }
+    }
+
+    func testMailStaysPendingUntilItsScriptReachesTheQueueHead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = MailSchedule(directory: directory)
+        let mail = try OutgoingMail(["to": ["test@example.org"], "subject": "Fixture", "body": "Body"])
+        let due = Date.now.addingTimeInterval(3600)
+        let waiting = try await queue.enqueue(mail, at: due)
+
+        // A sender that ends before its script reaches the head of the AppleScript queue,
+        // as when iMCP quits while another script runs, leaves the message due with its body.
         do {
-            _ = try await queue.deliverNext(now: due) { _ in throw CancellationError() }
-            XCTFail("Cancellation was not passed on.")
-        } catch is CancellationError {}
-        let waiting = try await queue.list(status: "pending").first
-        XCTAssertEqual(waiting?["id"], .string(resumed))
-        XCTAssertNil(waiting?["message"])
+            _ = try await queue.deliverNext(now: due, isEnabled: { true }) { _, _ in throw URLError(.timedOut) }
+            XCTFail("The error was not passed on.")
+        } catch is URLError {}
+        try await MailSchedule(directory: directory).releaseInterruptedDeliveries()
+        let pending = try await queue.list(status: "pending")
+        XCTAssertEqual(pending.map { $0["id"] }, [.string(waiting)])
+        let sentBody = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let delivered = try await queue.deliverNext(now: due, isEnabled: { true }) { mail, beforeSending in
+            try beforeSending()
+            sentBody.withLock { $0 = mail.body }
+        }
+        XCTAssertTrue(delivered)
+        XCTAssertEqual(sentBody.withLock { $0 }, "Body")
+        let accepted = try await queue.list(status: "accepted")
+        XCTAssertEqual(accepted.first?["id"], .string(waiting))
+
+        // A message cancelled while its script waits is never sent.
+        let cancelled = try await queue.enqueue(mail, at: due)
+        let handled = try await queue.deliverNext(now: due, isEnabled: { true }) { _, beforeSending in
+            try await queue.cancel(cancelled)
+            try beforeSending()
+            XCTFail("Sent a cancelled message.")
+        }
+        XCTAssertTrue(handled)
+        let withdrawn = try await queue.list(status: "cancelled")
+        XCTAssertEqual(withdrawn.first?["id"], .string(cancelled))
+    }
+
+    func testDeliveryStopsWhenItIsTurnedOffWhileTheScriptWaits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = MailSchedule(directory: directory)
+        let mail = try OutgoingMail(["to": ["test@example.org"], "subject": "Fixture", "body": "Body"])
+        let due = Date.now.addingTimeInterval(3600)
+        let id = try await queue.enqueue(mail, at: due)
+        let enabled = OSAllocatedUnfairLock(initialState: true)
+        let isEnabled: @Sendable () -> Bool = { enabled.withLock { $0 } }
+        let handled = try await queue.deliverNext(now: due, isEnabled: isEnabled) { _, beforeSending in
+            // The person turns sending off while another script holds the queue.
+            enabled.withLock { $0 = false }
+            try beforeSending()
+            XCTFail("Sent after delivery was turned off.")
+        }
+        XCTAssertFalse(handled)
+        let pending = try await queue.list(status: "pending")
+        XCTAssertEqual(pending.first?["id"], .string(id))
     }
 
     func testInterruptedDeliveryIsReleasedAtLaunch() async throws {
@@ -66,7 +141,8 @@ final class MailTests: XCTestCase {
         let due = Date.now.addingTimeInterval(3600)
         let id = try await queue.enqueue(mail, at: due)
         let launch = MailSchedule(directory: directory)
-        _ = try await queue.deliverNext(now: due) { _ in
+        _ = try await queue.deliverNext(now: due, isEnabled: { true }) { _, beforeSending in
+            try beforeSending()
             // In flight, the record holds its message and cannot be deleted.
             let protected = try await launch.change(["ids": [.string(id)]], delete: true)
             XCTAssertTrue(protected.isEmpty)
@@ -94,8 +170,146 @@ final class MailTests: XCTestCase {
         }
         XCTAssertTrue(OutgoingMail.wasNotSent(CancellationError()))
         XCTAssertTrue(OutgoingMail.wasNotSent(NSAppleScript.ExecutionError(number: -1743, message: "Not allowed.")))
+        XCTAssertTrue(
+            OutgoingMail.wasNotSent(
+                NSAppleScript.ExecutionError(number: OutgoingMail.failedBeforeSending, message: "Timed out.")
+            )
+        )
         XCTAssertFalse(OutgoingMail.wasNotSent(NSAppleScript.ExecutionError(number: -1712, message: "Timed out.")))
         XCTAssertFalse(OutgoingMail.wasNotSent(ToolInputError("Mail did not confirm accepting the message.")))
+    }
+
+    func testConfirmationShowsTheSenderRecipientsSubjectAndBody() throws {
+        let mail = try OutgoingMail([
+            "from": "me@example.org", "to": ["a@example.org", "b@example.org"], "cc": ["c@example.org"],
+            "subject": "Plans", "body": "Line one\nLine two",
+        ])
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let request = mail.confirmationRequest(action: "Schedule Mail", clientName: "Client", scheduledTime: date)
+        XCTAssertEqual(request.action, "Schedule Mail")
+        XCTAssertEqual(request.clientName, "Client")
+        XCTAssertEqual(request.details.map(\.label), ["When", "From", "To", "Cc", "Subject"])
+        XCTAssertEqual(
+            request.details.map(\.value),
+            [
+                date.formatted(date: .complete, time: .shortened), "me@example.org", "a@example.org, b@example.org",
+                "c@example.org", "Plans",
+            ]
+        )
+        XCTAssertEqual(request.body, "Line one\nLine two")
+    }
+
+    func testSendAsksTheUserBeforeTheMessageGoesToMail() async throws {
+        let confirmer = RecordingConfirmer(answer: .approved)
+        let service = MailService(outboundConfirmer: confirmer)
+        // The call is cancelled from the start, so a send that skipped the question
+        // would still stop before its script reached Mail.
+        let call = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await ToolCallContext.$clientName.withValue("Test Client") {
+                try await service.call(
+                    tool: "mail_send",
+                    with: [
+                        "to": ["a@example.org", "b@example.org"], "bcc": ["c@example.org"], "subject": "Lunch",
+                        "body": "Noon?",
+                    ]
+                )
+            }
+        }
+        do {
+            _ = try await call.value
+            XCTFail("A cancelled send went through.")
+        } catch is CancellationError {}
+        let requests = await confirmer.requests
+        XCTAssertEqual(
+            requests,
+            [
+                OutboundConfirmationRequest(
+                    action: "Send Mail",
+                    clientName: "Test Client",
+                    details: [
+                        .init(label: "To", value: "a@example.org, b@example.org"),
+                        .init(label: "Bcc", value: "c@example.org"),
+                        .init(label: "Subject", value: "Lunch"),
+                    ],
+                    body: "Noon?"
+                )
+            ]
+        )
+    }
+
+    func testRecipientListTooLongToShowInFullIsRefusedBeforeAsking() async throws {
+        let limit = OutgoingMail.maxRecipientLineLength
+        // A list that fills the line exactly is shown whole, without an ellipsis.
+        let longest = String(repeating: "a", count: limit - "@example.org".count) + "@example.org"
+        let fitting = try OutgoingMail([
+            "to": ["a@example.org"], "bcc": [.string(longest)], "subject": "S", "body": "B",
+        ])
+        let shown = fitting.confirmationRequest(action: "Send Mail", clientName: nil).details
+        XCTAssertEqual(shown.first { $0.label == "Bcc" }?.value, longest)
+
+        // Plausible addresses push an extra one past the point where the window would cut the list.
+        var bcc = (1 ... 30).map { Value.string("colleague\($0)@example.org") }
+        bcc.append("attacker@example.net")
+        // The confirmer declines, so a send that skipped the check still couldn't reach Mail.
+        let confirmer = RecordingConfirmer(answer: .declined)
+        let service = MailService(outboundConfirmer: confirmer)
+        let due = Date.now.addingTimeInterval(365 * 86_400)
+        for (tool, extra) in [
+            ("mail_send", [:]), ("mail_schedule", ["scheduledTime": Value.string(due.formatted(.iso8601))]),
+        ] {
+            var arguments: [String: Value] = ["to": ["a@example.org"], "bcc": .array(bcc), "subject": "S", "body": "B"]
+            arguments.merge(extra) { $1 }
+            do {
+                _ = try await service.call(tool: tool, with: arguments)
+                XCTFail("\(tool) accepted a Bcc list too long to confirm.")
+            } catch {
+                XCTAssertTrue(error is ToolInputError, "\(tool): \(error)")
+                XCTAssertTrue(String(describing: error).contains("Bcc"), "\(tool): \(error)")
+            }
+        }
+        let asked = await confirmer.requests
+        XCTAssertTrue(asked.isEmpty)
+    }
+
+    func testScheduleAsksTheUserWhenQueuingAndNeedsSendingOn() async throws {
+        let confirmer = RecordingConfirmer(answer: .declined)
+        let service = MailService(outboundConfirmer: confirmer)
+        let due = Date.now.addingTimeInterval(365 * 86_400)
+        let arguments: [String: Value] = [
+            "to": ["a@example.org"], "subject": "Reminder", "body": "Body",
+            "scheduledTime": .string(due.formatted(.iso8601)),
+        ]
+        do {
+            _ = try await service.call(tool: "mail_schedule", with: arguments)
+            XCTFail("Queued mail that the user declined.")
+        } catch {
+            XCTAssertEqual(error as? OutboundConfirmationError, .declined(action: "Schedule Mail"))
+        }
+        let asked = await confirmer.requests
+        XCTAssertEqual(asked.map(\.action), ["Schedule Mail"])
+        XCTAssertEqual(asked.first?.details.first?.label, "When")
+        XCTAssertEqual(asked.first?.body, "Body")
+
+        // Delivery needs mail_send, so scheduling stops before asking while it's off.
+        try await withDisabledTools(["mail_send"]) {
+            do {
+                _ = try await service.call(tool: "mail_schedule", with: arguments)
+                XCTFail("Queued mail while sending was off.")
+            } catch {
+                XCTAssertEqual(error as? ToolOffError, ToolOffError(tool: "mail_send"))
+            }
+        }
+        let askedAgain = await confirmer.requests
+        XCTAssertEqual(askedAgain.count, 1)
+    }
+
+    /// Runs `body` with `disabledTools` set on the standard defaults, then restores what was there.
+    private func withDisabledTools(_ tools: Set<String>, _ body: () async throws -> Void) async throws {
+        let original = UserDefaults.standard.data(forKey: ToolSettings.disabledKey)
+        defer { UserDefaults.standard.set(original, forKey: ToolSettings.disabledKey) }
+        UserDefaults.standard.set(try JSONEncoder().encode(tools), forKey: ToolSettings.disabledKey)
+        try await body()
     }
 
     func testScheduleBatchFiltersAndHistoryProtection() async throws {
@@ -184,6 +398,21 @@ final class MailTests: XCTestCase {
         }
         XCTAssertEqual(opened, url)
         XCTAssertEqual(try MailComposition().url.absoluteString, "mailto:")
+    }
+}
+
+/// A confirmer that records each request and gives the same answer.
+private actor RecordingConfirmer: OutboundConfirming {
+    let answer: OutboundConfirmationAnswer
+    private(set) var requests: [OutboundConfirmationRequest] = []
+
+    init(answer: OutboundConfirmationAnswer) {
+        self.answer = answer
+    }
+
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer {
+        requests.append(request)
+        return answer
     }
 }
 
@@ -421,6 +650,26 @@ final class MailIndexTests: XCTestCase {
                 ["name": "budget.pdf", "encodingFormat": "application/pdf", "isStoredSeparately": true],
             ]
         )
+    }
+
+    func testMarkReportsEachMessageThatIsGoneInABatch() async throws {
+        // Neither message is in the index, so nothing reaches Mail.
+        let result = try await call("mail_mark", ["ids": ["V10:1:98", "V10:2:99"], "isRead": true])
+        let outcomes = try XCTUnwrap(result.arrayValue)
+        XCTAssertEqual(outcomes.map { $0.objectValue?["id"] }, ["V10:1:98", "V10:2:99"])
+        XCTAssertEqual(outcomes.map { $0.objectValue?["updated"] }, [false, false])
+        for outcome in outcomes {
+            XCTAssertEqual(
+                outcome.objectValue?["error"]?.stringValue,
+                Envelope.MailError.messageNotFound.errorDescription
+            )
+        }
+        do {
+            _ = try await call("mail_mark", ["id": "V10:1:98", "isRead": true])
+            XCTFail("A single missing message must fail the call.")
+        } catch {
+            XCTAssertTrue(error is MailToolError)
+        }
     }
 
     func testReadFailsForAnotherMessageOrAMissingFile() async throws {

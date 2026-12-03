@@ -5,9 +5,11 @@ import SQLite3
 /// Each transition commits before the corresponding Mail event. A terminated sender
 /// leaves an indeterminate record that a second process cannot claim again.
 ///
-/// Statuses: `pending` waits for its time, `unconfirmed` was handed to Mail without
-/// confirmation, `accepted` was confirmed by Mail, `failed` was never handed to Mail
-/// and keeps its message, and `cancelled` was withdrawn before delivery.
+/// Statuses: `pending` waits for its time, including while its script waits in the
+/// AppleScript queue; `unconfirmed` was claimed at the head of that queue, right before
+/// the script asks Mail to send, and Mail hasn't confirmed it; `accepted` was confirmed
+/// by Mail; `failed` was never handed to Mail and keeps its message; and `cancelled`
+/// was withdrawn before delivery.
 actor MailSchedule {
     static let shared = MailSchedule()
     private let directory: URL
@@ -21,7 +23,7 @@ actor MailSchedule {
     }
 
     func enqueue(_ mail: OutgoingMail, at date: Date) throws -> String {
-        guard date > .now else { throw ToolInputError("Schedule time must be in the future.") }
+        try Self.checkFuture(date)
         let id = UUID().uuidString
         let payload = String(decoding: try JSONEncoder().encode(mail), as: UTF8.self)
         _ = try query(
@@ -33,6 +35,13 @@ actor MailSchedule {
         )
         changes.continuation.yield(())
         return id
+    }
+
+    /// Throws unless `date` is still ahead.
+    /// `mail_schedule` checks before it asks the person and again when it queues,
+    /// because the person can take a while to answer.
+    static func checkFuture(_ date: Date) throws {
+        guard date > .now else { throw ToolInputError("Schedule time must be in the future.") }
     }
 
     static let statuses = ["pending", "cancelled", "accepted", "unconfirmed", "failed"]
@@ -140,7 +149,7 @@ actor MailSchedule {
         )
     }
 
-    private static func deliveryEnabled() -> Bool {
+    static func deliveryEnabled() -> Bool {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: "isEnabled") as? Bool != false, defaults.bool(forKey: "mailEnabled"),
             MailService.shared.areWritesEnabled(defaults: defaults)
@@ -150,35 +159,73 @@ actor MailSchedule {
         return ToolSettings.load(offByDefault: [], defaults: defaults).isDisjoint(with: ["mail_send", "mail_schedule"])
     }
 
-    func deliverNext(now: Date = .now, send: @Sendable (OutgoingMail) async throws -> Void = { try await $0.send() })
-        async throws -> Bool
-    {
-        // Claim exactly once, including across app launches and concurrent processes.
+    /// The record changed while its script waited in the AppleScript queue:
+    /// it was cancelled, or another process claimed it.
+    private struct NotClaimed: Error {}
+
+    /// A setting that delivery needs was turned off while the script waited in the AppleScript queue.
+    private struct DeliveryPaused: Error {}
+
+    /// Sends the next due message, if any, and returns whether there was one to handle.
+    ///
+    /// The record is claimed in `send`'s `beforeSending` hook, at the head of the AppleScript queue.
+    /// Until then it stays pending: it can still be cancelled, the settings are checked again there,
+    /// and a process that ends while the script waits leaves the message due.
+    func deliverNext(
+        now: Date = .now,
+        isEnabled: @escaping @Sendable () -> Bool = { MailSchedule.deliveryEnabled() },
+        send: @Sendable (OutgoingMail, @escaping @Sendable () throws -> Void) async throws -> Void = {
+            try await $0.send(beforeSending: $1)
+        }
+    ) async throws -> Bool {
         let rows = try query(
-            """
-            UPDATE schedule SET status='unconfirmed', detail='Delivery was started. Check Mail before resending.'
-            WHERE id=(SELECT id FROM schedule WHERE status='pending' AND due<=?
-                      ORDER BY due, id LIMIT 1) AND status='pending'
-            RETURNING id, payload
-            """,
+            "SELECT id, payload FROM schedule WHERE status='pending' AND due<=? ORDER BY due, id LIMIT 1",
             [String(now.timeIntervalSince1970)]
         )
         guard let row = rows.first else { return false }
         let id = row[0]
+        let mail: OutgoingMail
         do {
-            let mail = try JSONDecoder().decode(OutgoingMail.self, from: Data(row[1].utf8))
-            try await send(mail)
-        } catch is CancellationError {
-            // Nothing reached Mail, so the message stays due for the next run.
-            _ = try query("UPDATE schedule SET status='pending', payload=?, detail='' WHERE id=?", [row[1], id])
-            throw CancellationError()
+            mail = try JSONDecoder().decode(OutgoingMail.self, from: Data(row[1].utf8))
         } catch {
+            _ = try query(
+                "UPDATE schedule SET status='failed', detail=? WHERE id=? AND status='pending'",
+                ["Not sent: \(error)", id]
+            )
+            return true
+        }
+        let claimed = OSAllocatedUnfairLock(initialState: false)
+        do {
+            try await send(mail) { [self] in
+                guard isEnabled() else { throw DeliveryPaused() }
+                // Claim exactly once, including across app launches and concurrent processes.
+                let rows = try query(
+                    """
+                    UPDATE schedule SET status='unconfirmed', detail='Delivery was started. Check Mail before resending.'
+                    WHERE id=? AND status='pending' RETURNING id
+                    """,
+                    [id]
+                )
+                guard !rows.isEmpty else { throw NotClaimed() }
+                claimed.withLock { $0 = true }
+            }
+        } catch {
+            guard claimed.withLock({ $0 }) else {
+                // Nothing reached Mail, and the record isn't this call's to change.
+                switch error {
+                case is DeliveryPaused: return false
+                case is NotClaimed: return true
+                default: throw error
+                }
+            }
+            if error is CancellationError {
+                // Cancelled after the claim but before the script ran, so nothing reached Mail.
+                _ = try query("UPDATE schedule SET status='pending', detail='' WHERE id=?", [id])
+                throw CancellationError()
+            }
             let reason = String(describing: error)
             if OutgoingMail.wasNotSent(error) {
-                _ = try query(
-                    "UPDATE schedule SET status='failed', payload=?, detail=? WHERE id=?",
-                    [row[1], "Not sent: \(reason)", id]
-                )
+                _ = try query("UPDATE schedule SET status='failed', detail=? WHERE id=?", ["Not sent: \(reason)", id])
             } else {
                 _ = try query("UPDATE schedule SET payload=NULL, detail=? WHERE id=?", [reason, id])
             }
@@ -188,7 +235,13 @@ actor MailSchedule {
         return true
     }
 
-    private func query(_ sql: String, _ arguments: [String] = [], create: Bool = false) throws -> [[String]] {
+    /// Runs one statement on its own connection.
+    /// It reads only `directory`, so `deliverNext` can claim a record from the AppleScript queue.
+    private nonisolated func query(
+        _ sql: String,
+        _ arguments: [String] = [],
+        create: Bool = false
+    ) throws -> [[String]] {
         let url = directory.appendingPathComponent("queue.sqlite")
         if create {
             try FileManager.default.createDirectory(
@@ -228,7 +281,7 @@ extension MailService {
         return Tool(
             name: "mail_schedule",
             description:
-                "Queue mail for delivery while iMCP, Mail tools and sending are enabled. Overdue messages run on wake or next launch.",
+                "Queue mail for delivery while iMCP, Mail tools and sending are enabled. The user confirms it in iMCP when it is queued, not again at delivery. Overdue messages run on wake or next launch.",
             inputSchema: .object(
                 properties: fields,
                 required: ["to", "subject", "body", "scheduledTime"],
@@ -236,16 +289,28 @@ extension MailService {
             ),
             annotations: .init(title: "Schedule Mail", destructiveHint: true, openWorldHint: true)
         ) { args in
+            // Delivery needs mail_send too (see deliveryEnabled),
+            // so don't queue mail that would wait until sending is turned back on.
+            try ToolSettings.checkWrite("mail_send", of: self)
             let time = try args.requiredText("scheduledTime")
             guard time.count > 10, time.dropFirst(10).contains(where: { "Zz+-".contains($0) }),
                 let date = ISO8601DateFormatter.lenientDate(fromISO8601String: time)
             else {
                 throw ToolInputError("Use an ISO 8601 timestamp with an explicit offset.")
             }
+            try MailSchedule.checkFuture(date)
             let mail = try OutgoingMail(args)
             // Reject an unknown sender now instead of at delivery.
             try await mail.verifySender()
-            let id = try await MailSchedule.shared.enqueue(mail, at: date)
+            // The person approves now; delivery at the scheduled time doesn't ask again.
+            let request = mail.confirmationRequest(
+                action: "Schedule Mail",
+                clientName: ToolCallContext.clientName,
+                scheduledTime: date
+            )
+            let id = try await self.outboundConfirmer.approve(request) {
+                try await MailSchedule.shared.enqueue(mail, at: date)
+            }
             return ["id": id, "status": "pending"]
         }
     }

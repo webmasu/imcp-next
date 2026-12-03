@@ -255,10 +255,12 @@ can start with the switch off until you turn it on.
 
 Sending something to another person needs one more step.
 Even with **Allow tools that make changes** on,
-a tool that sends a message or an email
-(none does yet; they arrive with their services)
-shows a window with the client's name, the recipient, and the full text,
+a tool that sends an email or a message,
+such as `mail_send`, `mail_schedule` and the Messages tools that send,
+shows a window with the client's name, the recipients, and the full text,
 and sends only after you click its button.
+`mail_schedule` asks when it queues the email:
+iMCP sends it at the scheduled time without asking again.
 When a verified code signature admitted the connection,
 through a trusted signature or the approval dialog for a verified client,
 the window names the signing identifier that the approval dialog showed.
@@ -442,19 +444,27 @@ when it's off, iMCP keeps new calendars private until you turn them on.
 
 Use `mail_send` for immediate delivery or `mail_schedule` with an ISO 8601
 `scheduledTime` that includes a UTC offset. Each accepts a configured sender address,
-recipient arrays, a subject and a plain-text body. Mail and Notes actions and
+recipient arrays, a subject and a plain-text body. Each asks you to confirm in a window first
+(see [Allow tools that make changes](#allow-tools-that-make-changes)).
+So that the window can show every address, the To, Cc and Bcc lists must each fit in 600 characters,
+joined with commas; a longer list is refused before you are asked. Mail and Notes actions and
 detailed shortcut metadata can prompt for macOS Automation permission.
 
 The schedule is stored locally. iMCP checks due messages while running with the
-server, Mail service, **Allow tools that make changes** for Mail, `mail_send` and `mail_schedule` enabled. It picks up overdue
-messages after launch or wake. Use `mail_mark` with `id` or `ids` to change read status.
+server, Mail service, **Allow tools that make changes** for Mail, `mail_send` and `mail_schedule` enabled,
+and checks again right before it asks Mail to send each one. It picks up overdue
+messages after launch or wake. Use `mail_mark` with `id` or `ids` to change read status;
+with `ids`, a message that is no longer in Mail's index gets its own error and the others still change.
 Filter the queue with `mail_scheduled_list(status:)`. Cancel pending entries by
 `id`, `ids`, or explicit `status: "pending"` with `mail_scheduled_cancel`.
+An entry stays pending, and can be cancelled, until iMCP asks Mail to send it.
 Use `mail_scheduled_delete` with an ID, IDs or a finished status to clear history. An accepted entry means Mail
 accepted the send request. If the result is unconfirmed, check Mail before resending.
-A failed entry was never handed to Mail, for example because the sender matched no enabled account
-or Automation access was missing. `mail_scheduled_list` returns its message so it can be scheduled again.
-`mail_schedule` checks the sender when the message is queued.
+A failed entry was never handed to Mail, for example because the sender matched no enabled account,
+Automation access was missing, or Mail failed before iMCP asked it to send.
+`mail_scheduled_list` returns its message so it can be scheduled again.
+`mail_schedule` checks the sender when the message is queued,
+and refuses while `mail_send` is off, because queued mail would wait until sending is turned back on.
 
 Mail store access uses [Envelope](https://github.com/mattt/Envelope),
 which reads the local index and message files
