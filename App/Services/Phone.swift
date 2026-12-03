@@ -306,21 +306,30 @@ final class PhoneService: NSObject, Service, NSOpenSavePanelDelegate {
         return try operation(url)
     }
 
+    /// Runs an operation on the store inside the grant for the bookmarked folder,
+    /// or at the default path when no folder is bookmarked.
+    ///
+    /// The folder grant comes first whenever one exists: while another call holds the grant,
+    /// the default path is readable too, but it stops being readable when that call ends,
+    /// so each call holds a grant of its own.
     private func withDatabase<T>(_ operation: (CallHistoryDatabase) throws -> T) throws -> T {
+        let grant = Result { try resolveBookmarkedGrant() }
+        if case .success(.directory(let directory)) = grant {
+            // The grant must stay open until the last read:
+            // SQLite opens the write-ahead log lazily on the first statement.
+            return try withSecurityScopedAccess(directory) { _ in
+                try read(at: databaseURL(in: directory).path, operation)
+            }
+        }
+
         if canAccessDatabaseAtDefaultPath {
             return try read(at: callHistoryDatabasePath, operation)
         }
 
-        let grant = try resolveBookmarkedGrant()
-        guard case .directory = grant else {
-            throw DatabaseAccessError.insufficientGrant
-        }
-
-        // The grant must stay open until the last read:
-        // SQLite opens the write-ahead log lazily on the first statement.
-        return try withSecurityScopedAccess(grant.url) { _ in
-            try read(at: grant.databaseURL.path, operation)
-        }
+        // Report why the bookmark can't be used: there is none, it doesn't resolve,
+        // or it covers the store file alone.
+        _ = try grant.get()
+        throw DatabaseAccessError.insufficientGrant
     }
 
     /// Reads the store live, honoring its write-ahead log.

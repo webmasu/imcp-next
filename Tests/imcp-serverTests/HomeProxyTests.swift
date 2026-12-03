@@ -547,6 +547,54 @@ final class HomeHelperPairingTests: XCTestCase {
     private static func bytes(_ key: SymmetricKey) -> Data { key.withUnsafeBytes { Data($0) } }
 
     @MainActor
+    func testReportsALostWriteWithoutReconnecting() async throws {
+        let key = HomeHelperPairing.generateKey()
+        let backend = DroppingHomeBackend()
+        let server = HelperServer(backend: backend, credential: .key(key))
+        backend.server.withLock { $0 = server }
+        let port = try await server.start()
+        let pid: pid_t = 41003
+        let record = ["protocol=\(HomeHelperPairing.protocolVersion)", "pid=\(pid)"]
+            .flatMap { [UInt8($0.utf8.count)] + Array($0.utf8) }
+        var reference: DNSServiceRef?
+        let status = DNSServiceRegister(
+            &reference,
+            0,
+            kDNSServiceInterfaceIndexLocalOnly,
+            "iMCP Helper Test Lost Write \(UUID().uuidString.prefix(8))",
+            HomeHelperPairing.serviceType,
+            "local.",
+            "localhost.",
+            port.rawValue.bigEndian,
+            UInt16(record.count),
+            record,
+            nil,
+            nil
+        )
+        XCTAssertEqual(status, DNSServiceErrorType(kDNSServiceErr_NoError))
+        let registration = try XCTUnwrap(reference)
+        defer { DNSServiceRefDeallocate(registration) }
+        DNSServiceSetDispatchQueue(registration, .main)
+
+        // A reconnect would launch this missing helper and fail with an error that says to retry.
+        let service = HomeService(
+            helperURL: URL(fileURLWithPath: "/nonexistent/iMCP Helper.app"),
+            keyStore: MemoryKeyStore(key),
+            pendingKeyStore: MemoryKeyStore(),
+            isRunning: { _ in true }
+        )
+        try await service.connect(toHelperWithPID: pid)
+        do {
+            _ = try await service.call("rooms_create", ["name": "Kitchen"])
+            XCTFail("A write whose connection was lost must fail.")
+        } catch let error as HomeError {
+            XCTAssertTrue(error.localizedDescription.contains("The write may have completed"), "\(error)")
+        }
+        XCTAssertEqual(backend.writes.withLock { $0 }, 1, "The write must not be sent again.")
+        withExtendedLifetime(server) {}
+    }
+
+    @MainActor
     func testResolvesAndDiscoversLocalOnlyServices() async throws {
         let suffix = UUID().uuidString.prefix(8)
         let current = HelperCandidate(
@@ -853,6 +901,19 @@ private struct SlowHomeBackend: HomeBackend {
 
 private struct StaticHomeBackend: HomeBackend {
     func call(_ tool: String, _ input: [String: Value]) async throws -> Value { .object(["homes": .array([])]) }
+}
+
+/// Ends every session when rooms_create arrives, as a helper that crashes after HomeKit applied the write would.
+private final class DroppingHomeBackend: HomeBackend {
+    let server = OSAllocatedUnfairLock<HelperServer?>(initialState: nil)
+    let writes = OSAllocatedUnfairLock(initialState: 0)
+
+    func call(_ tool: String, _ input: [String: Value]) async throws -> Value {
+        guard tool == "rooms_create" else { return .object(["homes": .array([])]) }
+        writes.withLock { $0 += 1 }
+        await server.withLock { $0 }?.stop()
+        return .object([:])
+    }
 }
 
 final class HomeHelperLocatorTests: XCTestCase {
