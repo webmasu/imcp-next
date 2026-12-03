@@ -89,11 +89,16 @@ extension ContactsService {
         }
     }
 
-    static func populate(_ contact: CNMutableContact, from args: [String: Value]) throws {
+    /// - Parameter otherKeys: Argument keys the calling tool reads itself, such as `identifier`.
+    static func populate(
+        _ contact: CNMutableContact,
+        from args: [String: Value],
+        otherKeys: Set<String> = []
+    ) throws {
         if let note = try args.optionalText("note") {
             guard canWriteNote else { throw ToolInputError("This build lacks Apple's Contacts notes entitlement.") }
             contact.note = note
         }
-        contact.populate(from: args)
+        try contact.populate(from: args, otherKeys: otherKeys.union(["note"]))
     }
 }

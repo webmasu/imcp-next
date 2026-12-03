@@ -33,7 +33,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/contacts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Contacts</strong></td>
-    <td>Search, create and edit Apple contacts. Inspect linked cards by account and delete an individual source card; deleting starts off until you turn on <code>contacts_delete</code> in Settings.</td>
+    <td>Search, create and edit Apple contacts. An edit changes only the fields it names, and only the phone, email and address labels it names. Inspect linked cards by account and delete an individual source card; deleting starts off until you turn on <code>contacts_delete</code> in Settings.</td>
   </tr>
   <tr>
     <th width="48">

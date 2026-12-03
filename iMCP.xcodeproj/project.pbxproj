@@ -47,6 +47,8 @@
 		D1A900000000000000000102 /* ToolSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A900000000000000000101 /* ToolSettingsTests.swift */; };
 		D1A9000000000000000000C2 /* LocalScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000C1 /* LocalScriptTests.swift */; };
 		D1A9000000000000000000D2 /* ContactVCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A9000000000000000000D1 /* ContactVCardTests.swift */; };
+		C0417AC70000000000000002 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */; };
+		C0417AC70000000000000004 /* ContactsUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0417AC70000000000000003 /* ContactsUpdateTests.swift */; };
 		B13500000000000000000020 /* NotesWriteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13500000000000000000010 /* NotesWriteTests.swift */; };
 		B13500000000000000000021 /* ../../App/Services/NotesWriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13500000000000000000011 /* ../../App/Services/NotesWriting.swift */; };
 		B13500000000000000000022 /* ../../App/Services/NotesWriteTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13500000000000000000012 /* ../../App/Services/NotesWriteTools.swift */; };
@@ -215,6 +217,8 @@
 		D1A900000000000000000101 /* ToolSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolSettingsTests.swift; sourceTree = "<group>"; };
 		D1A9000000000000000000C1 /* LocalScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalScriptTests.swift; sourceTree = "<group>"; };
 		D1A9000000000000000000D1 /* ContactVCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactVCardTests.swift; sourceTree = "<group>"; };
+		C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../App/Extensions/Contacts+Extensions.swift"; sourceTree = "<group>"; };
+		C0417AC70000000000000003 /* ContactsUpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsUpdateTests.swift; sourceTree = "<group>"; };
 		B13400000000000000000010 /* AppleScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleScriptTests.swift; sourceTree = "<group>"; };
 		B13500000000000000000010 /* NotesWriteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesWriteTests.swift; sourceTree = "<group>"; };
 		B13500000000000000000011 /* ../../App/Services/NotesWriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../App/Services/NotesWriting.swift; sourceTree = "<group>"; };
@@ -485,6 +489,8 @@
 				A50000000000000000000012 /* ../../App/Extensions/Foundation+Extensions.swift */,
 				B13400000000000000000010 /* AppleScriptTests.swift */,
 				D1A9000000000000000000D1 /* ContactVCardTests.swift */,
+				C0417AC70000000000000003 /* ContactsUpdateTests.swift */,
+				C0417AC70000000000000001 /* ../../App/Extensions/Contacts+Extensions.swift */,
 				D1A9000000000000000000C1 /* LocalScriptTests.swift */,
 				D1A900000000000000000101 /* ToolSettingsTests.swift */,
 				D1A9000000000000000000F1 /* ../../App/Controllers/WriteSettingsMigration.swift */,
@@ -896,6 +902,8 @@
 				A50000000000000000000022 /* ../../App/Extensions/Foundation+Extensions.swift in Sources */,
 				B13400000000000000000020 /* AppleScriptTests.swift in Sources */,
 				D1A9000000000000000000D2 /* ContactVCardTests.swift in Sources */,
+				C0417AC70000000000000004 /* ContactsUpdateTests.swift in Sources */,
+				C0417AC70000000000000002 /* ../../App/Extensions/Contacts+Extensions.swift in Sources */,
 				D1A9000000000000000000C2 /* LocalScriptTests.swift in Sources */,
 				D1A900000000000000000102 /* ToolSettingsTests.swift in Sources */,
 				D1A9000000000000000000F2 /* ../../App/Controllers/WriteSettingsMigration.swift in Sources */,

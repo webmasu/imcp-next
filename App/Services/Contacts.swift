@@ -24,48 +24,55 @@ private let contactKeys =
         CNContactRelationsKey,
     ] as [CNKeyDescriptor] + (ContactsService.canWriteNote ? [CNContactNoteKey as CNKeyDescriptor] : [])
 
+/// One value, or several values under the same label.
+private let labeledTextSchema: JSONSchema = .anyOf([.string(), .array(items: .string())])
+
+private let postalAddressSchema: JSONSchema = .anyOf([
+    .object(
+        properties: [
+            "street": .string(),
+            "city": .string(),
+            "state": .string(),
+            "postalCode": .string(),
+            "country": .string(),
+        ],
+        additionalProperties: false
+    ),
+    .null,
+])
+
 private let baseContactProperties: OrderedDictionary<String, JSONSchema> = [
     "givenName": .string(),
     "familyName": .string(),
     "organizationName": .string(),
     "jobTitle": .string(),
     "phoneNumbers": .object(
+        description:
+            "Phone numbers by label: mobile, iPhone, main, home, work, other or a custom label. Only the labels you pass change. A string replaces the first number with that label or adds one, an array replaces all of them, and an empty string removes them.",
         properties: [
-            "mobile": .string(),
-            "work": .string(),
-            "home": .string(),
+            "mobile": labeledTextSchema,
+            "work": labeledTextSchema,
+            "home": labeledTextSchema,
         ],
-        additionalProperties: true
+        additionalProperties: .schema(labeledTextSchema)
     ),
     "emailAddresses": .object(
+        description:
+            "Email addresses by label: home, work, iCloud, other or a custom label. Only the labels you pass change. A string replaces the first address with that label or adds one, an array replaces all of them, and an empty string removes them.",
         properties: [
-            "work": .string(),
-            "home": .string(),
+            "work": labeledTextSchema,
+            "home": labeledTextSchema,
         ],
-        additionalProperties: true
+        additionalProperties: .schema(labeledTextSchema)
     ),
     "postalAddresses": .object(
+        description:
+            "Postal addresses by label: home, work, other or a custom label. Only the labels you pass change. The fields you pass change in the first address with that label, and null removes the label.",
         properties: [
-            "work": .object(
-                properties: [
-                    "street": .string(),
-                    "city": .string(),
-                    "state": .string(),
-                    "postalCode": .string(),
-                    "country": .string(),
-                ]
-            ),
-            "home": .object(
-                properties: [
-                    "street": .string(),
-                    "city": .string(),
-                    "state": .string(),
-                    "postalCode": .string(),
-                    "country": .string(),
-                ]
-            ),
+            "work": postalAddressSchema,
+            "home": postalAddressSchema,
         ],
-        additionalProperties: true
+        additionalProperties: .schema(postalAddressSchema)
     ),
     "birthday": .object(
         properties: [
@@ -293,7 +300,7 @@ final class ContactsService: Service {
         Tool(
             name: "contacts_update",
             description:
-                "Update an existing contact's information. Only provide values for properties that need to be changed; omit any properties that should remain unchanged.",
+                "Update an existing contact's information. Only provide values for properties that need to be changed; omit any properties that should remain unchanged. Phone numbers, email addresses and postal addresses change only under the labels you pass.",
             inputSchema: .object(
                 properties: ([
                     "identifier": .string(
@@ -303,7 +310,8 @@ final class ContactsService: Service {
                     contactProperties,
                     uniquingKeysWith: { new, _ in new }
                 ),
-                required: ["identifier"]
+                required: ["identifier"],
+                additionalProperties: false
             ),
             annotations: .init(
                 title: "Update Contact",
@@ -346,13 +354,14 @@ final class ContactsService: Service {
                     )
                 }
 
-                try Self.populate(updatedContact, from: arguments)
+                try Self.populate(updatedContact, from: arguments, otherKeys: ["identifier"])
 
                 let saveRequest = CNSaveRequest()
                 saveRequest.update(updatedContact)
 
                 try self.contactStore.execute(saveRequest)
-                return Person(updatedContact)
+                // Search lists people marked as companies, so their update must not come back as null.
+                return listedPerson(from: updatedContact)
             }
         }
 
@@ -362,7 +371,8 @@ final class ContactsService: Service {
                 "Create a new contact with the specified information.",
             inputSchema: .object(
                 properties: contactProperties,
-                required: ["givenName"]
+                required: ["givenName"],
+                additionalProperties: false
             ),
             annotations: .init(
                 title: "Create Contact",
