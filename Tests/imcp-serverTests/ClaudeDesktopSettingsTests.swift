@@ -70,6 +70,45 @@ final class ClaudeDesktopSettingsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
+    func testOnlyClaudeDesktopsOwnFileIsTheDefaultLocation() throws {
+        let home = directory.appendingPathComponent("home")
+        let folder = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("claude_desktop_config.json")
+
+        XCTAssertEqual(ClaudeDesktopSettings.defaultURL(home: home).path, file.path)
+        XCTAssertTrue(ClaudeDesktopSettings.isDefaultLocation(file, home: home))
+        XCTAssertTrue(
+            ClaudeDesktopSettings.isDefaultLocation(
+                folder.appendingPathComponent("../Claude/claude_desktop_config.json"),
+                home: home
+            )
+        )
+        XCTAssertFalse(
+            ClaudeDesktopSettings.isDefaultLocation(
+                home.appendingPathComponent("Documents/claude_desktop_config.json"),
+                home: home
+            )
+        )
+        XCTAssertFalse(
+            ClaudeDesktopSettings.isDefaultLocation(folder.appendingPathComponent("config.json"), home: home)
+        )
+    }
+
+    func testFileThroughALinkedFolderIsTheDefaultLocation() throws {
+        let home = directory.appendingPathComponent("home")
+        let folder = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let link = directory.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        let fileThroughLink = link.appendingPathComponent("claude_desktop_config.json")
+
+        // Before Claude Desktop creates the file, and after.
+        XCTAssertTrue(ClaudeDesktopSettings.isDefaultLocation(fileThroughLink, home: home))
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("claude_desktop_config.json"))
+        XCTAssertTrue(ClaudeDesktopSettings.isDefaultLocation(fileThroughLink, home: home))
+    }
+
     func testWriteFailureLeavesSettingsUntouched() throws {
         let original = Data(
             """

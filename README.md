@@ -168,7 +168,7 @@ Scripts/install-imsg-connection.sh
 open .build/Build/Products/Release/iMCP.app
 ```
 
-You can copy the built app to `~/Applications/iMCP Next.app`. Use the copy's **Copy server command to clipboard** button when configuring a client. The proxy starts the signed app in the background on first connection. The fork has its own socket, client approvals and settings. For connection options, see [Messages via imsg](#messages-via-imsg).
+You can copy the built app to `~/Applications/iMCP Next.app`. Client setup writes the path of the copy that is running, so connect clients from the copy that you keep. If the setup wizard already connected a client from the build folder, open the copy, choose "Set Up iMCP…" in its menu and connect that client again. Use the copy's **Copy server command to clipboard** button when configuring a client by hand. That path contains a space, so put it in double quotes in a shell command. The proxy starts the signed app in the background on first connection. The fork has its own socket, client approvals and settings. Client setup uses the same `iMCP` server entry as upstream iMCP, so it points that entry to this copy. For connection options, see [Messages via imsg](#messages-via-imsg).
 
 <img align="right" width="344" src="/Assets/imcp-screenshot-first-launch.png" alt="Screenshot of the iMCP menu, with the Enable MCP Server switch at the top and a list of services below it" />
 
@@ -530,6 +530,9 @@ click <img style="display: inline" width="20" height="16" src="/Assets/icon.svg"
 \> "Set Up iMCP…",
 choose "Claude Desktop", and click "Connect Claude Desktop…".
 Then click "Set Up".
+The first time, iMCP asks for access to the file:
+click "Set Up" again, and when macOS asks whether to replace the file,
+click "Replace".
 
 iMCP adds or updates its entry in the configuration file
 so that Claude Desktop starts the `imcp-server` executable in the app.
@@ -599,11 +602,16 @@ you can [download it here][chatgpt-app].
 1. Click <img style="display: inline" width="20" height="16" src="/Assets/icon.svg" />
    \> "Set Up iMCP…",
    choose "ChatGPT Desktop", and click "Connect ChatGPT…".
-2. Click "Set Up", and choose `config.toml` in the `~/.codex` folder.
+2. Click "Set Up". A panel opens in the `~/.codex` folder;
+   click "Set Up" there to let iMCP edit `config.toml` in that folder.
    iMCP adds its server entry to that file and keeps a copy of the file
    as `config.toml.imcp-backup` next to it,
    or as a numbered copy such as `config.toml.imcp-backup-2`
    when that backup already exists.
+   Then it shows which file it changed.
+   If `~/.codex` doesn't exist yet,
+   open a Codex conversation in ChatGPT once and set up again,
+   or add iMCP in ChatGPT's settings as described below.
    ChatGPT Desktop shares `~/.codex/config.toml` with the Codex CLI
    and the IDE extension,
    so they use the same entry.
@@ -686,10 +694,16 @@ as the command for a new STDIO server in your client.
 The copied command is the full path to the `imcp-server` executable
 in your copy of iMCP.
 
-The commands below assume that iMCP is in your Applications folder.
-If you installed iMCP somewhere else,
+The commands below assume that iMCP is at `/Applications/iMCP.app`.
+If your copy is somewhere else, such as `~/Applications/iMCP Next.app`,
 replace `/Applications/iMCP.app/Contents/MacOS/imcp-server`
 with the copied command.
+In a shell command, put the copied command in double quotes,
+because the path can contain a space:
+
+```console
+claude mcp add --scope user iMCP -- "$HOME/Applications/iMCP Next.app/Contents/MacOS/imcp-server"
+```
 
 #### [Claude Code][claude-code]
 
@@ -1469,7 +1483,8 @@ you can use the [inspector tool](https://github.com/modelcontextprotocol/inspect
 
    ```console
    # Download and run inspector package on imcp-server
-   npx @modelcontextprotocol/inspector [paste-copied-command]
+   # Keep the double quotes: the copied path can contain a space
+   npx @modelcontextprotocol/inspector "[paste-copied-command]"
 
    # Open inspector web app running locally
    open http://127.0.0.1:6274
