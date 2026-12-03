@@ -2,6 +2,32 @@ import Foundation
 
 /// The confirmation window's contents for a Messages tool that sends something to another person.
 enum MessagesConfirmation {
+    /// Refuses arguments that the window couldn't show as they will be sent.
+    static func checkArguments(_ arguments: [String: Value]) throws {
+        // The helper treats a null as no native parameters, so only an object switches to them.
+        if let native = arguments["native_params"], native.objectValue == nil {
+            throw ToolInputError("native_params must be an object.")
+        }
+        // The window can't show text that the helper reads from a file.
+        if arguments["parts_file"] != nil {
+            throw ToolInputError("Pass the parts inline as parts, so that they can be shown before sending.")
+        }
+    }
+
+    /// The text of each part of a multipart message, decoded as imsg will decode it,
+    /// so that JSON escapes can't hide what the recipient reads.
+    static func partTexts(_ parts: String) throws -> [String] {
+        let refusal = ToolInputError("parts must be a JSON array of objects with text, and optionally text_formatting.")
+        guard let array = try? JSONDecoder().decode([[String: Value]].self, from: Data(parts.utf8)), !array.isEmpty
+        else { throw refusal }
+        return try array.map { part in
+            guard let text = part["text"]?.stringValue, Set(part.keys).isSubset(of: ["text", "text_formatting"]) else {
+                throw refusal
+            }
+            return text
+        }
+    }
+
     /// The fields that name who receives something, shown first so that nothing can push them out of view.
     private static let recipientFields = [
         "to", "chat", "chat_id", "chat_guid", "chat_identifier", "address", "addresses", "participants",
@@ -17,7 +43,7 @@ enum MessagesConfirmation {
         arguments: [String: Value],
         fields: [String],
         clientName: String?
-    ) -> OutboundConfirmationRequest {
+    ) throws -> OutboundConfirmationRequest {
         let bodyField = ["text", "new_text", "question", "parts"].first { arguments[$0]?.stringValue != nil }
         // The helper refuses fields that the tool doesn't list; any that it returns are shown anyway.
         let known = recipientFields + fields.filter { !recipientFields.contains($0) }
@@ -28,12 +54,11 @@ enum MessagesConfirmation {
             // One line per item, so an item that contains a comma can't look like two.
             return (value.arrayValue ?? [value]).map { .init(label: label, value: text($0)) }
         }
-        return OutboundConfirmationRequest(
-            action: action,
-            clientName: clientName,
-            details: details,
-            body: bodyField.flatMap { arguments[$0]?.stringValue }
-        )
+        var body = bodyField.flatMap { arguments[$0]?.stringValue }
+        if bodyField == "parts", let parts = body {
+            body = try partTexts(parts).joined(separator: "\n\n———\n\n")
+        }
+        return OutboundConfirmationRequest(action: action, clientName: clientName, details: details, body: body)
     }
 
     private static func text(_ value: Value) -> String {

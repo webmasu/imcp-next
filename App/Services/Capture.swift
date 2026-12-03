@@ -264,16 +264,17 @@ final class CaptureService: NSObject, Service {
             }
             captureSession.addOutput(photoOutput)
 
+            // A call cancelled while it waited for camera access never turns the camera on.
+            try Task.checkCancellation()
             captureSession.startRunning()
             // Wait in the calling task, so that a cancelled call, such as when iMCP is turned off,
             // turns the camera off instead of taking the picture.
-            if delay > 0 {
-                do {
-                    try await Task.sleep(for: .seconds(delay))
-                } catch {
-                    captureSession.stopRunning()
-                    throw error
-                }
+            do {
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                try Task.checkCancellation()
+            } catch {
+                captureSession.stopRunning()
+                throw error
             }
 
             return try await withCheckedThrowingContinuation { continuation in

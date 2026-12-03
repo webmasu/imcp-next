@@ -112,20 +112,13 @@ extension MessageService {
         fields: [String],
         catalogDigest: String? = nil
     ) async throws -> Value {
-        // The helper treats a null as no native parameters, so only an object switches to them.
-        if let native = arguments["native_params"], native.objectValue == nil {
-            throw ToolInputError("native_params must be an object.")
-        }
-        // The window can't show text that the helper reads from a file.
-        if arguments["parts_file"] != nil {
-            throw ToolInputError("Pass the parts inline as parts, so that they can be shown before sending.")
-        }
+        try MessagesConfirmation.checkArguments(arguments)
         let connection = ImsgConnection.current
         let checked = try await connection.call(method, arguments, catalogDigest: catalogDigest, checkOnly: true)
         guard let checked = checked.objectValue else {
             throw LocalScriptError(message: "The imsg helper returned nothing to confirm, so nothing was sent.")
         }
-        let request = confirmation(
+        let request = try confirmation(
             action: action,
             arguments: checked,
             fields: fields,
@@ -143,7 +136,7 @@ extension MessageService {
         arguments: [String: Value],
         fields: [String],
         clientName: String?
-    ) -> OutboundConfirmationRequest {
-        MessagesConfirmation.request(action: action, arguments: arguments, fields: fields, clientName: clientName)
+    ) throws -> OutboundConfirmationRequest {
+        try MessagesConfirmation.request(action: action, arguments: arguments, fields: fields, clientName: clientName)
     }
 }

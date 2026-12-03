@@ -122,6 +122,21 @@ final class ConnectionApprovalGateTests: XCTestCase {
     /// The tool call handler names the client that the approval admitted:
     /// the signing identifier for a verified signature, whatever name the client reports,
     /// and otherwise the reported name, marked as not verified.
+    func testARemoteTokenIsMarkedAsAnAccessTokenForTheCall() async {
+        await ToolCallContext.withCall(
+            connectionID: UUID(),
+            client: ToolCallClient(name: "Phone", isVerified: false, usesAccessToken: true)
+        ) {
+            XCTAssertEqual(ToolCallContext.clientName, "Phone")
+            XCTAssertTrue(ToolCallContext.clientUsesAccessToken)
+            XCTAssertFalse(ToolCallContext.clientNameIsVerified)
+        }
+        await ToolCallContext.withCall(connectionID: UUID(), client: ToolCallClient(name: "Claude", isVerified: false))
+        {
+            XCTAssertFalse(ToolCallContext.clientUsesAccessToken)
+        }
+    }
+
     func testToolCallsGetTheClientThatTheApprovalAdmitted() async throws {
         let cases: [(ClientAdmission, expected: String)] = [
             (ClientAdmission(verifiedIdentifier: "com.anthropic.claude-code"), "com.anthropic.claude-code|true"),

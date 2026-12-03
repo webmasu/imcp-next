@@ -18,9 +18,9 @@ extension MailService {
             try await mail.verifySender()
             let request = mail.confirmationRequest(action: "Send Mail", clientName: ToolCallContext.clientName)
             try await self.outboundConfirmer.approve(request) {
-                // The window can stay up for 50 seconds; the person may have turned sending off meanwhile.
-                try ToolSettings.checkWrite("mail_send", of: self)
-                try await mail.send()
+                // The window can stay up for 50 seconds, and the send can wait behind other scripts;
+                // the person may have turned sending off meanwhile, so check right before the script runs.
+                try await mail.send(beforeSending: { try ToolSettings.checkWrite("mail_send", of: MailService.shared) })
             }
             return ["acceptedByMail": true]
         }

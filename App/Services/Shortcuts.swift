@@ -97,7 +97,7 @@ final class ShortcutsService: Service {
                 try input.write(to: url, atomically: true, encoding: .utf8)
                 options += ["--input-path", url.path]
             }
-            _ = try await Self.command(options + ["--", name])
+            _ = try await Self.command(options + ["--", name], runsToEnd: true)
             var result: [String: Value] = ["success": true, "shortcut": .string(name)]
             if let outputPath, let grant {
                 // The shortcut has run, so a problem with its output is reported, not thrown:
@@ -168,7 +168,11 @@ final class ShortcutsService: Service {
         return dir
     }
 
-    private static func command(_ arguments: [String]) async throws -> String {
+    /// Runs the shortcuts command line tool.
+    /// - Parameter runsToEnd: Whether a started process keeps running when the call is cancelled,
+    ///   as running a shortcut must: stopping it partway could leave some of its actions done and others not.
+    ///   Listing and opening can stop at once.
+    private static func command(_ arguments: [String], runsToEnd: Bool = false) async throws -> String {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let process = Process()
@@ -189,10 +193,8 @@ final class ShortcutsService: Service {
         try process.run()
         // Foundation calls waitUntilExit reliably even for a very short-lived process.
         let waiter = Task.detached { process.waitUntilExit() }
-        // A started shortcut runs to the end, as a started script does: stopping it partway,
-        // such as when iMCP is turned off, could leave some of its actions done and others not.
-        // The unstructured task doesn't inherit the call's cancellation; only the timeout stops it.
-        let run = Task {
+        // An unstructured task doesn't inherit the call's cancellation, so then only the timeout stops it.
+        let wait: @Sendable () async throws -> Void = {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { await waiter.value }
                 group.addTask {
@@ -206,7 +208,11 @@ final class ShortcutsService: Service {
                 }
             }
         }
-        try await run.value
+        if runsToEnd {
+            try await Task { try await wait() }.value
+        } else {
+            try await wait()
+        }
         guard process.terminationStatus == 0 else {
             throw ToolInputError(try String(contentsOf: error, encoding: .utf8))
         }

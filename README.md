@@ -268,8 +268,9 @@ When a trusted credential admitted it, even for a signed client,
 or when iMCP couldn't verify the client's signature,
 the window gives the name that the client reports.
 A remote client is named after its access token.
-A recipient list or another field too long to show whole is refused before the window appears,
-so the window never shows part of what goes out.
+A recipient list or another field too long to show whole is refused before the window appears.
+Below the text, the window shows how many lines and characters it has,
+and the send button stays off until the end of the text has been on screen.
 The window waits 50 seconds and then cancels,
 shows one request at a time,
 and has no "always allow",
@@ -1077,7 +1078,7 @@ Use `messages_capabilities` to check the connected imsg version and its currentl
 
 **Allow tools that make changes** under Messages starts off. It enables sending and the additional mutating tools. Tools that delete or remove (deleting chats and messages, unsending, leaving groups and removing members) stay off until you turn each one on, and any tool can be turned off. A lost connection can follow a committed change. Read back the message or chat before retrying.
 
-Tools that send something to another person show the confirmation window first, with the client's name, each field and the full text, and act only after you click its button. These are `messages_send`, `messages_send_attachment`, `messages_send_multipart`, `messages_send_rich`, `messages_send_sticker`, `messages_send_tracked`, `messages_poll_send`, `messages_poll_vote`, `messages_poll_unvote`, `messages_tapback`, `messages_react`, `messages_edit`, `messages_chat_create`, `messages_chat_name`, `messages_chat_photo`, `messages_chat_add_member` and `messages_name_photo_share`. The helper checks the request before the window appears, so the window shows a file as the path it resolved. Typing indicators, read state, Notify Anyway, your own Name & Photo, and the tools that delete or remove don't ask.
+Tools that send something to another person show the confirmation window first, with the client's name, each field and the full text, and act only after you click its button. These are `messages_send`, `messages_send_attachment`, `messages_send_multipart`, `messages_send_rich`, `messages_send_sticker`, `messages_send_tracked`, `messages_poll_send`, `messages_poll_vote`, `messages_poll_unvote`, `messages_tapback`, `messages_react`, `messages_edit`, `messages_chat_create`, `messages_chat_name`, `messages_chat_photo`, `messages_chat_add_member`, `messages_name_photo_set` and `messages_name_photo_share`. The helper checks the request before the window appears, so the window shows a file as the path it resolved. A multipart message shows each part's decoded text. A chat chosen by its ID or GUID is shown as that ID; `messages_chats` tells which chat it is. Typing indicators, read state, Notify Anyway and the tools that delete or remove don't ask.
 
 To retrieve an image or document, call `messages_history` with `attachments: true`, then pass its `original_path` to `messages_attachment`. The tool copies a downloaded regular file up to 64 MiB into a private temporary folder on the host and returns its path. A later export removes copies older than a day. Remote export requires /usr/bin/python3 on the Messages Mac. Sending with imsg-vm accepts a host path through the wrapper's shared-folder staging. Plain SSH sends use paths on the remote Mac.
 

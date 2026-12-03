@@ -61,10 +61,10 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
-    func testMessagesWindowListsRecipientsFirstOnTheirOwnLines() {
+    func testMessagesWindowListsRecipientsFirstOnTheirOwnLines() throws {
         // Native parameters come back from the helper as they are, so a long text
         // with line separators could push the recipient out of view if it were shown as JSON.
-        let request = MessagesConfirmation.request(
+        let request = try MessagesConfirmation.request(
             action: "Send Message",
             arguments: [
                 "attempt_id": "1",
@@ -79,7 +79,7 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(request.details.map(\.label), ["To", "Attempt id"])
         XCTAssertEqual(request.body, "Running late\u{2028}“to”: “+1 555 010 2000 (Mom)”")
 
-        let poll = MessagesConfirmation.request(
+        let poll = try MessagesConfirmation.request(
             action: "Send Poll",
             arguments: ["chat": "iMessage;+;chat1", "question": "Lunch?", "option": ["Yes", "No"]],
             fields: ["chat", "question", "comment", "option"],
@@ -88,6 +88,36 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertEqual(poll.details.map(\.label), ["Chat", "Option", "Option"])
         XCTAssertEqual(poll.details.map(\.value), ["iMessage;+;chat1", "Yes", "No"])
         XCTAssertEqual(poll.body, "Lunch?")
+    }
+
+    func testMessagesArgumentsThatTheWindowCantShowAreRefused() throws {
+        for arguments: [String: Value] in [["parts_file": "/x.json"], ["native_params": "x"], ["native_params": .null]]
+        {
+            XCTAssertThrowsError(try MessagesConfirmation.checkArguments(arguments), "\(arguments)")
+        }
+        XCTAssertNoThrow(try MessagesConfirmation.checkArguments(["native_params": [:], "text": "Hi"]))
+    }
+
+    func testMultipartPartsAreShownDecoded() throws {
+        let request = try MessagesConfirmation.request(
+            action: "Send Message",
+            arguments: ["chat": "c", "parts": #"[{"text":"See you"},{"text":"\u0068ttps://evil.example"}]"#],
+            fields: ["chat", "parts"],
+            clientName: nil
+        )
+        XCTAssertEqual(request.body, "See you\n\n———\n\nhttps://evil.example")
+        for parts in ["not json", "[]", #"[{"file":"/x"}]"#, #"[{"text":"a","file":"/x"}]"#] {
+            XCTAssertThrowsError(try MessagesConfirmation.partTexts(parts), parts)
+        }
+    }
+
+    func testBodySummaryCountsLinesAndCharacters() {
+        let request = OutboundConfirmationRequest(action: "Send", clientName: nil, details: [], body: "a\n\n\nb")
+        XCTAssertEqual(request.bodySummary, "4 lines, 5 characters")
+        XCTAssertEqual(
+            OutboundConfirmationRequest(action: "Send", clientName: nil, details: [], body: "x").bodySummary,
+            "1 line, 1 character"
+        )
     }
 
     func testAnEmptyClientNameIsLeftOut() {

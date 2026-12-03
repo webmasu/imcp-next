@@ -180,7 +180,8 @@ final class MailTests: XCTestCase {
     }
 
     func testSubjectTooLongToShowIsRefusedBeforeAsking() async throws {
-        let confirmer = RecordingConfirmer(answer: .approved)
+        // Declining keeps a regression from reaching Mail: the check must refuse before anyone is asked.
+        let confirmer = RecordingConfirmer(answer: .declined)
         let service = MailService(outboundConfirmer: confirmer)
         // Zero-width spaces would push the rest of the subject past the window's line.
         let subject = "Lunch?" + String(repeating: "\u{200B}", count: 600) + "confidential"

@@ -182,7 +182,7 @@ class ImsgConnectionTests(unittest.TestCase):
         tools = json.loads(CATALOG.read_text())["tools"]
         # Tools that change only the user's own state, or send a signal that carries
         # nothing the client wrote, so they need no confirmation window.
-        unconfirmed = {"chat_mark", "name_photo_set", "notify_anyways", "read", "typing"}
+        unconfirmed = {"chat_mark", "notify_anyways", "read", "typing"}
         self.assertLessEqual(unconfirmed, tools.keys())
         for name, spec in tools.items():
             outbound, removes = spec.get("outbound"), spec.get("removes", False)

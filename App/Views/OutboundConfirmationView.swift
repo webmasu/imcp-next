@@ -14,6 +14,9 @@ struct OutboundConfirmationView: View {
     let onDecline: () -> Void
 
     @State private var isApproveEnabled = false
+    /// Whether the person has had the end of the body on screen.
+    /// Text after many blank lines would otherwise go out unseen.
+    @State private var hasSeenEndOfBody = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -65,6 +68,12 @@ struct OutboundConfirmationView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                 }
+                .scrollIndicators(.visible)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 2
+                } action: { _, isAtEnd in
+                    if isAtEnd { hasSeenEndOfBody = true }
+                }
                 .frame(minHeight: 60, maxHeight: 200)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(Color(NSColor.textBackgroundColor))
@@ -73,6 +82,14 @@ struct OutboundConfirmationView: View {
                         .stroke(Color(NSColor.separatorColor))
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                Text(
+                    hasSeenEndOfBody
+                        ? request.bodySummary
+                        : "\(request.bodySummary). Scroll to the end to enable \(request.action)."
+                )
+                .font(.caption)
+                .foregroundColor(.secondary)
             }
 
             Text(
@@ -96,7 +113,7 @@ struct OutboundConfirmationView: View {
                     onApprove()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!isApproveEnabled)
+                .disabled(!isApproveEnabled || (request.body != nil && !hasSeenEndOfBody))
             }
         }
         .padding(24)

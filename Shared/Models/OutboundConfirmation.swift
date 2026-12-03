@@ -50,6 +50,16 @@ struct OutboundConfirmationRequest: Equatable, Sendable {
         self.body = body
     }
 
+    /// How long the body is, shown under it so that text past the visible part can't go unnoticed:
+    /// "3 lines, 120 characters".
+    var bodySummary: String {
+        guard let body else { return "" }
+        let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        let characters = body.count
+        return
+            "\(lines) \(lines == 1 ? "line" : "lines"), \(characters) \(characters == 1 ? "character" : "characters")"
+    }
+
     /// Returns `string` as one line of at most `maxLength` characters.
     ///
     /// Line breaks, tabs, and other whitespace become single spaces;
