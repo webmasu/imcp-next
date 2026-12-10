@@ -74,7 +74,7 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertEqual(matched.map(\.title), ["Groceries"])
         XCTAssertThrowsError(try RemindersService.fetchLists(named: ["Grocery"], in: lists))
         XCTAssertThrowsError(try RemindersService.fetchLists(named: ["Work", "Grocery"], in: lists))
-        XCTAssertThrowsError(try RemindersService.fetchLists(named: [.int(1)], in: lists))
+        XCTAssertThrowsError(try RemindersService.FetchFilters(["lists": .array([.int(1)])]))
     }
 
     /// A timed due keeps the zone it was saved in, so its text carries an

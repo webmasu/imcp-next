@@ -61,7 +61,7 @@ extension ISO8601DateFormatter {
         // Foundation's ISO formatter rolls impossible dates into the following month.
         // Validate the civil day and the complete input before interpreting its offset.
         let pattern =
-            #"^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])([Tt ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3])(:?[0-5][0-9])?)?)?\z"#
+            #"^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])([Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]+)?)?( ?([Zz]|[+-]([01][0-9]|2[0-3])(:?[0-5][0-9])?))?)?\z"#
         guard dateString.range(of: pattern, options: .regularExpression) != nil else { return nil }
         let civil = DateFormatter()
         civil.locale = Locale(identifier: "en_US_POSIX")
@@ -72,9 +72,15 @@ extension ISO8601DateFormatter {
         let day = String(dateString.prefix(10))
         guard let checked = civil.date(from: day), civil.string(from: checked) == day else { return nil }
 
-        var value = dateString.uppercased().replacingOccurrences(of: " ", with: "T")
-        if value.count == 10 {
+        if dateString.count == 10 {
             return localDate(wallClock: checked, timeZone: timeZone)
+        }
+        // One "T" between the day and the time, and no space before the time zone.
+        var value = day + "T" + dateString.dropFirst(11).uppercased().replacingOccurrences(of: " ", with: "")
+        // A time without seconds is on the minute.
+        let minuteEnd = value.index(value.startIndex, offsetBy: 16)
+        if minuteEnd == value.endIndex || value[minuteEnd] != ":" {
+            value.insert(contentsOf: ":00", at: minuteEnd)
         }
         if let offset = value.dropFirst(10).firstIndex(where: { $0 == "+" || $0 == "-" }),
             value.distance(from: offset, to: value.endIndex) == 3

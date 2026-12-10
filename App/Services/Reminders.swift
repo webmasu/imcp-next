@@ -465,6 +465,8 @@ final class RemindersService: Service {
                 openWorldHint: false
             )
         ) { arguments in
+            let filters = try FetchFilters(arguments)
+
             guard try await self.eventStore.requestFullAccessToReminders() else {
                 log.error("Reminders access not authorized")
                 throw NSError(
@@ -476,25 +478,12 @@ final class RemindersService: Service {
 
             // Filter reminder lists based on provided names
             var reminderLists = self.eventStore.calendars(for: .reminder)
-            switch arguments["lists"] {
-            case nil, .null: break
-            case .array(let listNames):
-                if !listNames.isEmpty {
-                    reminderLists = try Self.fetchLists(named: listNames, in: reminderLists)
-                }
-            default:
-                throw ToolInputError("lists must be an array of list names.")
+            if !filters.lists.isEmpty {
+                reminderLists = try Self.fetchLists(named: filters.lists, in: reminderLists)
             }
 
-            func bound(_ key: String) throws -> (date: Date, isDateOnly: Bool)? {
-                guard let text = try arguments.optionalText(key) else { return nil }
-                guard let parsed = ISO8601DateFormatter.parsedLenientISO8601Date(fromISO8601String: text) else {
-                    throw ToolInputError("Invalid ISO 8601 date for \(key).")
-                }
-                return parsed
-            }
-            let start = try bound("start")
-            let end = try bound("end")
+            let start = filters.start
+            let end = filters.end
             let calendar = Calendar.current
             let startDate = start.map { calendar.normalizedStartDate(from: $0.date, isDateOnly: $0.isDateOnly) }
             let endDate = end.map { calendar.normalizedEndDate(from: $0.date, isDateOnly: $0.isDateOnly) }
@@ -507,7 +496,7 @@ final class RemindersService: Service {
             }
             guard let reminders else { throw ToolInputError("Could not read reminders.") }
             var filteredReminders = reminders.filter { reminder in
-                if let completed = arguments["completed"]?.boolValue, reminder.isCompleted != completed { return false }
+                if let completed = filters.completed, reminder.isCompleted != completed { return false }
                 guard startDate != nil || endDate != nil else { return true }
                 guard let parts = reminder.dueDateComponents,
                     let due = (parts.calendar ?? calendar).date(from: parts)
@@ -520,9 +509,7 @@ final class RemindersService: Service {
             }
 
             // Filter by search text if provided
-            if case .string(let searchText) = arguments["query"],
-                !searchText.isEmpty
-            {
+            if let searchText = filters.query, !searchText.isEmpty {
                 filteredReminders = filteredReminders.filter {
                     $0.title?.localizedCaseInsensitiveContains(searchText) == true
                 }
@@ -1584,6 +1571,24 @@ final class RemindersService: Service {
         }
     }
 
+    /// The arguments of `reminders_fetch`.
+    struct FetchFilters {
+        let completed: Bool?
+        let start: (date: Date, isDateOnly: Bool)?
+        let end: (date: Date, isDateOnly: Bool)?
+        /// The names of the lists to fetch from, or an empty array for every list.
+        let lists: [String]
+        let query: String?
+
+        init(_ arguments: [String: Value]) throws {
+            completed = try arguments.bool("completed")
+            start = try arguments.date("start")
+            end = try arguments.date("end")
+            lists = try arguments.strings("lists") ?? []
+            query = try arguments.string("query")
+        }
+    }
+
     // MARK: - Shared helpers for the views, search, and batch tools
 
     private func requireAccess() async throws {
@@ -1609,13 +1614,7 @@ final class RemindersService: Service {
     /// to case. Every name must match a list: an unmatched name would leave
     /// an empty filter, and EventKit can read that as every list (it does
     /// for events), so a typo would widen the fetch instead of narrowing it.
-    static func fetchLists(named names: [Value], in lists: [EKCalendar]) throws -> [EKCalendar] {
-        let requested = try names.map { value in
-            guard case .string(let name) = value else {
-                throw ToolInputError("lists must contain only list names.")
-            }
-            return name
-        }
+    static func fetchLists(named requested: [String], in lists: [EKCalendar]) throws -> [EKCalendar] {
         let titles = Set(lists.map { $0.title.lowercased() })
         let missing = requested.filter { !titles.contains($0.lowercased()) }
         guard missing.isEmpty else {
