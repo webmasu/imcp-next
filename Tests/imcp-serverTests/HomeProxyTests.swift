@@ -53,6 +53,30 @@ final class HomeProxyTests: XCTestCase {
         let reactivated = await backend.isActivated
         XCTAssertTrue(reactivated)
     }
+
+    /// A service that can't ask the person refuses every change without reaching the helper.
+    func testRefusesChangesWithoutAConfirmer() async throws {
+        let service = HomeService(
+            keyStore: MemoryKeyStore(),
+            pendingKeyStore: MemoryKeyStore(),
+            confirmer: DecliningConfirmer()
+        )
+        let calls: [(String, [String: Value])] = [
+            ("characteristics_write", ["characteristic": "id", "value": true]),
+            ("scenes_execute", ["scene": "id"]),
+            ("not_a_home_tool", [:]),
+        ]
+        for (tool, input) in calls {
+            do {
+                _ = try await service.call(tool, input)
+                XCTFail("\(tool) must be refused.")
+            } catch let error as HomeError {
+                XCTAssertTrue(error.message.contains("nothing was changed"), tool)
+            }
+        }
+        let active = await service.isActivated
+        XCTAssertFalse(active)
+    }
 }
 
 final class HomeHelperPairingTests: XCTestCase {
@@ -581,7 +605,8 @@ final class HomeHelperPairingTests: XCTestCase {
             helperURL: URL(fileURLWithPath: "/nonexistent/iMCP Helper.app"),
             keyStore: MemoryKeyStore(key),
             pendingKeyStore: MemoryKeyStore(),
-            isRunning: { _ in true }
+            isRunning: { _ in true },
+            confirmer: ApprovingConfirmer()
         )
         try await service.connect(toHelperWithPID: pid)
         do {
@@ -835,6 +860,11 @@ final class HomeHelperPairingTests: XCTestCase {
             }
         }
     }
+}
+
+/// Approves every change, as if the person clicked the button.
+private struct ApprovingConfirmer: OutboundConfirming {
+    func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer { .approved }
 }
 
 /// Keeps a pairing key in memory instead of the keychain.

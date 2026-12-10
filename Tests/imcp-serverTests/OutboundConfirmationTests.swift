@@ -125,6 +125,39 @@ final class OutboundConfirmationTests: XCTestCase {
         XCTAssertNil(OutboundConfirmationRequest(action: "Send", clientName: nil, details: []).clientName)
     }
 
+    func testRunningAShortcutShowsItsNameFilesAndWholeInput() {
+        let input = String(repeating: "x", count: 1000)
+        let request = ShortcutRunConfirmation.request(
+            name: "Unlock Front Door",
+            input: input,
+            inputPath: "/Users/me/Shortcuts/in.txt",
+            outputPath: "/Users/me/Shortcuts/out.txt",
+            clientName: "Claude"
+        )
+        XCTAssertEqual(request.action, "Run Shortcut")
+        XCTAssertEqual(request.clientName, "Claude")
+        XCTAssertEqual(request.details.map(\.label), ["Shortcut", "Input File", "Output File"])
+        XCTAssertEqual(request.details[0].value, "Unlock Front Door")
+        XCTAssertEqual(request.body, input)
+
+        for input in [nil, ""] {
+            let request = ShortcutRunConfirmation.request(
+                name: "Morning",
+                input: input,
+                inputPath: nil,
+                outputPath: nil,
+                clientName: nil
+            )
+            XCTAssertEqual(request.details.map(\.label), ["Shortcut"])
+            XCTAssertNil(request.body)
+        }
+    }
+
+    func testOnlyTheDecliningConfirmerCantAsk() {
+        XCTAssertFalse(DecliningConfirmer().canAsk)
+        XCTAssertTrue(FixedAnswer(answer: .approved).canAsk)
+    }
+
     // MARK: - Asking
 
     /// A window that answers when the test says so.

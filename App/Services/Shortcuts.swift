@@ -3,6 +3,16 @@ import Foundation
 final class ShortcutsService: Service {
     static let shared = ShortcutsService()
 
+    private let injectedConfirmer: (any OutboundConfirming)?
+
+    /// Asks the person before each run of a shortcut:
+    /// the one passed to `init`, or else the app's window (see `OutboundConfirmers`).
+    var confirmer: any OutboundConfirming { injectedConfirmer ?? OutboundConfirmers.shared }
+
+    init(confirmer: (any OutboundConfirming)? = nil) {
+        self.injectedConfirmer = confirmer
+    }
+
     var tools: [Tool] {
         Tool(
             name: "shortcuts_list",
@@ -97,6 +107,16 @@ final class ShortcutsService: Service {
                 try input.write(to: url, atomically: true, encoding: .utf8)
                 options += ["--input-path", url.path]
             }
+            // Asked last, once every path is checked, so the person is only asked about a run that can happen.
+            try await self.confirmer.approve(
+                ShortcutRunConfirmation.request(
+                    name: name,
+                    input: input,
+                    inputPath: inputPath,
+                    outputPath: outputPath,
+                    clientName: ToolCallContext.clientName
+                )
+            ) { try ToolSettings.checkWrite("shortcuts_run", of: self) }
             _ = try await Self.command(options + ["--", name], runsToEnd: true)
             var result: [String: Value] = ["success": true, "shortcut": .string(name)]
             if let outputPath, let grant {

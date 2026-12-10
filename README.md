@@ -47,7 +47,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/home.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Home</strong></td>
-    <td>Find homes, rooms, accessories, scenes, and automations, read and control accessories, and organize rooms and zones. Needs a helper app that you <a href="#imcp-helper">build with your own Apple Developer account</a>.</td>
+    <td>Find homes, rooms, accessories, scenes, and automations, read and control accessories, and organize rooms and zones. iMCP asks you before each change. Needs a helper app that you <a href="#imcp-helper">build with your own Apple Developer account</a>.</td>
   </tr>
   <tr>
     <th width="48">
@@ -117,7 +117,7 @@ and a [growing list of clients][mcp-clients] that support the
       <img src="Assets/shortcuts.svg" width="48" height="48" alt="" role="presentation"/>
     </th>
     <td><strong>Shortcuts</strong></td>
-    <td>Browse folders and shortcut details, open shortcuts in the editor, and run them with text or files.</td>
+    <td>Browse folders and shortcut details, open shortcuts in the editor, and run them with text or files. iMCP asks you before each run.</td>
   </tr>
   <tr>
     <th width="48">
@@ -277,6 +277,16 @@ and has no "always allow",
 so each send needs its own click.
 Starting a call is the same:
 the Phone app asks you to confirm before dialing.
+Capture asks in the same window before each picture, recording, or screenshot,
+and names the camera and delay, the microphone and length,
+or the screen, window, or app that it will capture.
+Capture's tools count as tools that make changes,
+and its switch starts on, so they stay available after an update.
+`shortcuts_run` asks before each run,
+with the shortcut's name, any input or output file, and the whole text input.
+Home asks before each change and names the accessory, scene, room or zone,
+by the name iMCP Helper has for it.
+A value too long for one line, such as an automation's actions, is shown whole as the text.
 
 ### Approve connections
 

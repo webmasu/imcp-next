@@ -2,7 +2,8 @@ import Foundation
 import os
 
 /// What a person is asked to approve before iMCP does something that reaches another person,
-/// such as sending a message or an email, or placing a call.
+/// such as sending a message or an email, or that acts outside the Mac's data:
+/// taking a picture, recording, or screenshot, changing the home, or running a shortcut.
 ///
 /// The "Allow tools that make changes" setting lets a client use a service's write tools at all.
 /// An outbound action needs this approval as well, every time:
@@ -103,7 +104,15 @@ enum OutboundConfirmationAnswer: Equatable, Sendable {
 ///
 /// The Mac app shows a window; tests answer without one.
 protocol OutboundConfirming: Sendable {
+    /// Whether this confirmer can show the request to the person at all.
+    /// A tool can check it before work that is only worth doing if the person can approve.
+    var canAsk: Bool { get }
+
     func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer
+}
+
+extension OutboundConfirming {
+    var canAsk: Bool { true }
 }
 
 /// The confirmer that tools use. The app sets its window at launch.
@@ -120,6 +129,8 @@ enum OutboundConfirmers {
 
 /// A confirmer that declines everything.
 struct DecliningConfirmer: OutboundConfirming {
+    var canAsk: Bool { false }
+
     func confirm(_ request: OutboundConfirmationRequest) async -> OutboundConfirmationAnswer { .declined }
 }
 
