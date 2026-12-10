@@ -182,7 +182,7 @@ class ImsgConnectionTests(unittest.TestCase):
         tools = json.loads(CATALOG.read_text())["tools"]
         # Tools that change only the user's own state, or send a signal that carries
         # nothing the client wrote, so they need no confirmation window.
-        unconfirmed = {"chat_mark", "notify_anyways", "read", "typing"}
+        unconfirmed = {"chat_mark", "icloud_sync", "notify_anyways", "read", "typing"}
         self.assertLessEqual(unconfirmed, tools.keys())
         for name, spec in tools.items():
             outbound, removes = spec.get("outbound"), spec.get("removes", False)
@@ -248,6 +248,105 @@ class ImsgConnectionTests(unittest.TestCase):
             exchange.assert_not_called()
             ops.execute("send_rich", native, "ssh", "vm", imsg.command, exchange, None)
             self.assertEqual(exchange.call_args.args[1]["params"], native["native_params"])
+
+    def test_multipart_file_parts_must_be_inside_the_chosen_folder(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "outbox"
+            folder.mkdir()
+            (folder / "photo.jpg").write_bytes(b"x")
+            secret = Path(tmp) / "id_ed25519"
+            secret.write_bytes(b"key")
+            (folder / "link").symlink_to(secret)
+            resolved = str((folder / "photo.jpg").resolve())
+            run = lambda params, mode="local", check=True, capture=None: ops.execute(
+                "send_multipart", params, mode, "/test", lambda *_: ["/test/imsg", "rpc"], None,
+                capture or mock.Mock(), str(folder), None, check)
+            parts = json.dumps([{"text": "Här"}, {"file": str(folder / ".." / "outbox" / "photo.jpg")}])
+            with mock.patch.object(ops, "catalog", return_value=catalog):
+                checked = run({"chat": "c", "parts": parts})["result"]
+                self.assertEqual(json.loads(checked["parts"]), [{"text": "Här"}, {"file": resolved}])
+                capture = mock.Mock(return_value=b'{"ok":true}')
+                run({"chat": "c", "parts": parts}, check=False, capture=capture)
+                argv = capture.call_args.args[0]
+                self.assertEqual(argv[:2], ["/test/imsg", "send-multipart"])
+                self.assertEqual(json.loads(next(a for a in argv if a.startswith("--parts="))[8:])[1],
+                                 {"file": resolved})
+                for bad in [[{"file": str(secret)}], [{"file": str(folder / "link")}], [{"file": "outbox/photo.jpg"}],
+                            [{"text": "a", "file": resolved}], [{"file": resolved, "text_formatting": []}],
+                            [{"text": "@Ann", "mentions": [{"start": 0, "length": 4, "handle": "+15550100"}]}],
+                            [{"text": ""}], [{"text": "a"}] * 21, [], {"text": "a"}, ["a"]]:
+                    with self.assertRaises((ValueError, OSError), msg=bad):
+                        run({"chat": "c", "parts": json.dumps(bad)})
+                with self.assertRaises(ValueError):
+                    run({"chat": "c", "parts": "not json"})
+                # Over SSH the path names a file on the remote Mac, but the parts are still checked.
+                remote = json.dumps([{"file": "/remote/a.jpg"}])
+                self.assertEqual(run({"chat": "c", "parts": remote}, "ssh")["result"]["parts"], remote)
+                with self.assertRaises(ValueError):
+                    run({"chat": "c", "parts": json.dumps([{"text": "a", "mentions": []}])}, "ssh")
+
+    def test_send_later_checks_the_time_before_asking(self):
+        ops = imsg.imsg_operations
+        now = 1_800_000_000  # 2027-01-15T08:00:00Z
+        ops.check_send_at("2027-01-15T10:00:00+01:00", now)
+        ops.check_send_at("2027-01-29T08:00:00Z", now)
+        ops.check_send_at("2027-01-15T08:30:00.250Z", now)
+        for value in ["2027-01-15T08:00:00Z", "2027-01-29T08:00:01Z", "2027-01-16T09:00:00",
+                      "2027-01-16 09:00:00+01:00", "2027-13-16T09:00:00Z", "tomorrow", "2027-01-16T09:00:00+0100"]:
+            with self.assertRaises(ValueError, msg=value):
+                ops.check_send_at(value, now)
+        catalog = json.loads(CATALOG.read_text())
+        self.assertNotIn("rpc", catalog["tools"]["send_later"])
+        capture = mock.Mock(return_value=b'{"ok":true}')
+        soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+        with mock.patch.object(ops, "catalog", return_value=catalog):
+            ops.execute("send_later", {"chat": "c", "text": "God morgon", "send_at": soon}, "imsg-vm", "",
+                        imsg.command, None, capture)
+            self.assertEqual(capture.call_args.args[0][1:], ["imsg", "send-rich", "--chat=c", "--text=God morgon",
+                                                             "--send-at=" + soon, "--json"])
+            for params in [{"chat": "c", "text": "a", "send_at": "2020-01-01T00:00:00Z"},
+                           {"chat": "c", "text": "a", "send_at": soon, "file": "/a"},
+                           {"native_params": {"chat_guid": "c", "text": "a"}}]:
+                with self.assertRaises(ValueError, msg=params):
+                    ops.execute("send_later", params, "ssh", "vm", imsg.command, None, capture)
+        self.assertEqual(capture.call_count, 1)
+
+    def test_app_balloon_icloud_and_edit_history_reach_imsg(self):
+        ops = imsg.imsg_operations
+        catalog = json.loads(CATALOG.read_text())
+        capture = mock.Mock(return_value=b'{"ok":true}')
+        exchange = mock.Mock(return_value={"result": {}})
+        balloon = {"chat_id": 42, "balloon_id": "com.apple.messages.MSMessageExtensionBalloonPlugin:ABCDE12345:com.example",
+                   "app_name": "Example", "summary": "Approve?", "session": "5D6F0E1C-3B0A-4C2B-9E7D-0A1B2C3D4E5F",
+                   "replace": "guid-1", "url": "data:,x"}
+        with mock.patch.object(ops, "catalog", return_value=catalog):
+            self.assertEqual(ops.execute("send_balloon", balloon, "imsg-vm", "", imsg.command, None, capture, None,
+                                         None, True), {"result": balloon})
+            capture.assert_not_called()
+            ops.execute("send_balloon", balloon, "imsg-vm", "", imsg.command, None, capture)
+            self.assertEqual(capture.call_args.args[0][1:4], ["imsg", "send-balloon", "--chat-id=42"])
+            self.assertIn("--app-name=Example", capture.call_args.args[0])
+            self.assertIn("--replace=guid-1", capture.call_args.args[0])
+            with self.assertRaisesRegex(ValueError, "^Unknown imsg parameter: url_file$"):
+                ops.execute("send_balloon", {**balloon, "url_file": "/a"}, "ssh", "vm", imsg.command, None, capture)
+            # Reading the sync state uses the read-only wrapper; starting a sync uses the one that changes.
+            ops.execute("icloud_status", {}, "imsg-vm", "", imsg.command, None, capture)
+            self.assertEqual(capture.call_args.args[0][1:], ["imsg-ro", "icloud", "status", "--json"])
+            ops.execute("icloud_sync", {}, "imsg-vm", "", imsg.command, None, capture)
+            self.assertEqual(capture.call_args.args[0][1:], ["imsg", "icloud", "sync", "--json"])
+            ops.execute("history_options", {"chat_id": 4, "edit_history": True}, "imsg-vm", "", imsg.command, None,
+                        capture)
+            self.assertEqual(capture.call_args.args[0][1:], ["imsg-ro", "history", "--chat-id=4", "--edit-history",
+                                                             "--json"])
+            ops.execute("after", {"since_rowid": 9, "include_edit_history": True}, "imsg-vm", "", imsg.command,
+                        exchange, None)
+            self.assertEqual(exchange.call_args.args[1]["params"], {"since_rowid": 9, "include_edit_history": True})
+        tools = catalog["tools"]
+        self.assertIn("edit_history", tools["watch"]["fields"])
+        self.assertEqual(tools["send_balloon"]["outbound"], "Send App Balloon")
+        self.assertEqual(tools["send_later"]["outbound"], "Schedule Message")
 
     def test_watch_over_ssh_stops_itself_after_the_window(self):
         ops = imsg.imsg_operations

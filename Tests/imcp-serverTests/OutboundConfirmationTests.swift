@@ -106,9 +106,96 @@ final class OutboundConfirmationTests: XCTestCase {
             clientName: nil
         )
         XCTAssertEqual(request.body, "See you\n\n———\n\nhttps://evil.example")
-        for parts in ["not json", "[]", #"[{"file":"/x"}]"#, #"[{"text":"a","file":"/x"}]"#] {
-            XCTAssertThrowsError(try MessagesConfirmation.partTexts(parts), parts)
+        for parts in [
+            "not json", "[]", #"[{"text":"a","file":"/x"}]"#, #"[{"file":"/x","text_formatting":[]}]"#,
+            #"[{"text":"@Ann","mentions":[{"start":0,"length":4,"handle":"+15550100"}]}]"#, #"[{"file":7}]"#,
+        ] {
+            XCTAssertThrowsError(try MessagesConfirmation.multipartParts(parts), parts)
         }
+    }
+
+    func testMultipartFilePartsAreListedByTheirPlace() throws {
+        // The helper returns each file part with the path it resolved, escaped as JSON.
+        let request = try MessagesConfirmation.request(
+            action: "Send Message",
+            arguments: [
+                "parts": #"[{"text":"Here"},{"file":"\/Users\/a\/Out\/photo.jpg"},{"text":"and more"}]"#,
+                "chat": "iMessage;+;chat1",
+                "subject": "Trip",
+            ],
+            fields: ["chat", "parts", "parts_file", "effect", "subject"],
+            clientName: nil
+        )
+        XCTAssertEqual(request.details.map(\.label), ["Chat", "Part 2 file", "Subject"])
+        XCTAssertEqual(request.details[1].value, "/Users/a/Out/photo.jpg")
+        XCTAssertEqual(request.body, "Here\n\n———\n\nand more")
+
+        let filesOnly = try MessagesConfirmation.request(
+            action: "Send Message",
+            arguments: ["chat": "c", "parts": #"[{"file":"/a.jpg"},{"file":"/b.jpg"}]"#],
+            fields: ["chat", "parts"],
+            clientName: nil
+        )
+        XCTAssertEqual(filesOnly.details.map(\.label), ["Chat", "Part 1 file", "Part 2 file"])
+        XCTAssertNil(filesOnly.body)
+    }
+
+    func testAppBalloonShowsItsPayloadWhole() async throws {
+        let payload = "data:application/json;base64," + String(repeating: "QUJD", count: 400)
+        let request = try MessagesConfirmation.request(
+            action: "Send App Balloon",
+            arguments: [
+                "url": .string(payload),
+                "summary": "Approve the import?",
+                "balloon_id": "com.apple.messages.MSMessageExtensionBalloonPlugin:ABCDE12345:com.example.app",
+                "chat_id": 42,
+                "app_name": "Example",
+            ],
+            fields: [
+                "chat", "chat_id", "balloon_id", "app_name", "summary", "caption", "subcaption", "session",
+                "replace", "url",
+            ],
+            clientName: nil
+        )
+        XCTAssertEqual(request.details.map(\.label), ["Chat id", "Balloon id", "App name", "Summary"])
+        XCTAssertEqual(request.details.first?.value, "42")
+        // A data: payload is longer than a detail line, so it's the body, which the window shows whole.
+        XCTAssertEqual(request.body, payload)
+        XCTAssertFalse(request.details.contains(where: \.isShortened))
+
+        // A summary too long for its line is refused, not shortened.
+        let long = try MessagesConfirmation.request(
+            action: "Send App Balloon",
+            arguments: [
+                "chat": "c", "url": "https://example.com", "summary": .string(String(repeating: "a", count: 700)),
+            ],
+            fields: ["chat", "summary", "url"],
+            clientName: nil
+        )
+        let confirmer = ApprovingConfirmer()
+        do {
+            _ = try await confirmer.approve(long) { XCTFail("Sent a balloon the window couldn't show whole") }
+            XCTFail("A shortened balloon was approved.")
+        } catch let error as OutboundConfirmationError {
+            XCTAssertEqual(error, .tooLongToShow(action: "Send App Balloon", field: "Summary"))
+        }
+        let asked = await confirmer.asked
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testSendLaterShowsWhenMessagesWillSend() throws {
+        let request = try MessagesConfirmation.request(
+            action: "Schedule Message",
+            arguments: [
+                "text": "Good morning", "send_at": "2026-12-11T09:00:00+01:00", "chat": "iMessage;-;+15550100",
+            ],
+            fields: ["chat", "send_at", "subject", "text", "format"],
+            clientName: nil
+        )
+        XCTAssertEqual(request.action, "Schedule Message")
+        XCTAssertEqual(request.details.map(\.label), ["Chat", "Send at"])
+        XCTAssertEqual(request.details.last?.value, "2026-12-11T09:00:00+01:00")
+        XCTAssertEqual(request.body, "Good morning")
     }
 
     func testBodySummaryCountsLinesAndCharacters() {
