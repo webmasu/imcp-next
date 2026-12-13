@@ -14,17 +14,27 @@ enum MessagesConfirmation {
         }
     }
 
-    /// The text of each part of a multipart message, decoded as imsg will decode it,
-    /// so that JSON escapes can't hide what the recipient reads.
-    static func partTexts(_ parts: String) throws -> [String] {
-        let refusal = ToolInputError("parts must be a JSON array of objects with text, and optionally text_formatting.")
+    /// One part of a multipart message, decoded as imsg will decode it,
+    /// so that JSON escapes can't hide what the recipient gets.
+    enum Part: Equatable {
+        case text(String)
+        case file(String)
+    }
+
+    /// The parts of a multipart message: text with optional formatting, or a file alone.
+    /// Anything else, such as a mention, is refused, since the window couldn't show it.
+    static func multipartParts(_ parts: String) throws -> [Part] {
+        let refusal = ToolInputError(
+            "parts must be a JSON array of objects, each with text and optionally text_formatting, or with file alone."
+        )
         guard let array = try? JSONDecoder().decode([[String: Value]].self, from: Data(parts.utf8)), !array.isEmpty
         else { throw refusal }
         return try array.map { part in
+            if Set(part.keys) == ["file"], let path = part["file"]?.stringValue { return .file(path) }
             guard let text = part["text"]?.stringValue, Set(part.keys).isSubset(of: ["text", "text_formatting"]) else {
                 throw refusal
             }
-            return text
+            return .text(text)
         }
     }
 
@@ -38,27 +48,43 @@ enum MessagesConfirmation {
     ///
     /// Native parameters are shown the same way, one sanitized line per key,
     /// so their text can't draw lines that look like a recipient.
+    /// A multipart message's text parts make up the body, and each file part is a line of its own,
+    /// numbered by its place in the message.
+    /// A URL with no text, such as an app balloon's payload, is the body, so it's shown whole.
     static func request(
         action: String,
         arguments: [String: Value],
         fields: [String],
         clientName: String?
     ) throws -> OutboundConfirmationRequest {
-        let bodyField = ["text", "new_text", "question", "parts"].first { arguments[$0]?.stringValue != nil }
+        let bodyField = ["text", "new_text", "question", "parts", "url"].first { arguments[$0]?.stringValue != nil }
+        let parts = try bodyField == "parts" ? arguments["parts"]?.stringValue.map(multipartParts) : nil
         // The helper refuses fields that the tool doesn't list; any that it returns are shown anyway.
         let known = recipientFields + fields.filter { !recipientFields.contains($0) }
         let order = known + arguments.keys.filter { !known.contains($0) }.sorted()
-        let details = order.filter { $0 != bodyField }.flatMap { field -> [OutboundConfirmationRequest.Detail] in
-            guard let value = arguments[field] else { return [] }
+        let details = order.flatMap { field -> [OutboundConfirmationRequest.Detail] in
+            if field == "parts", let parts { return fileDetails(parts) }
+            guard field != bodyField, let value = arguments[field] else { return [] }
             let label = field.prefix(1).uppercased() + field.dropFirst().replacingOccurrences(of: "_", with: " ")
             // One line per item, so an item that contains a comma can't look like two.
             return (value.arrayValue ?? [value]).map { .init(label: label, value: text($0)) }
         }
         var body = bodyField.flatMap { arguments[$0]?.stringValue }
-        if bodyField == "parts", let parts = body {
-            body = try partTexts(parts).joined(separator: "\n\n———\n\n")
+        if let parts {
+            let texts = parts.compactMap { part -> String? in
+                guard case .text(let text) = part else { return nil }
+                return text
+            }
+            body = texts.isEmpty ? nil : texts.joined(separator: "\n\n———\n\n")
         }
         return OutboundConfirmationRequest(action: action, clientName: clientName, details: details, body: body)
+    }
+
+    private static func fileDetails(_ parts: [Part]) -> [OutboundConfirmationRequest.Detail] {
+        parts.enumerated().compactMap { index, part in
+            guard case .file(let path) = part else { return nil }
+            return .init(label: "Part \(index + 1) file", value: path)
+        }
     }
 
     private static func text(_ value: Value) -> String {
